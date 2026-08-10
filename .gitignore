@@ -1,0 +1,105 @@
+# Python environments
+.venv/
+venv/
+.bootstrap/
+.pdf-tools/
+.uv-cache/
+
+# Python caches and builds
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+build/
+dist/
+.coverage
+htmlcov/
+
+# Credentials and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+secrets.json
+
+# Local research material
+references/
+work/
+data/
+results/
+artifacts/
+checkpoints/
+models/
+docs/
+AGENTS.md
+
+# Local databases
+*.duckdb
+*.duckdb.wal
+*.sqlite
+*.sqlite3
+*.db
+
+# Agent-specific files
+.agents/
+.codex/
+
+# Frontend dependencies and builds
+node_modules/
+.next/
+.vite/
+out/
+coverage/
+playwright-report/
+test-results/
+
+# IDE configuration
+.vscode/
+.idea/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.log
+*.tmp
+*.bak
+
+# Additional Python and Jupyter caches
+.ipynb_checkpoints/
+.tox/
+.nox/
+.hypothesis/
+.pytype/
+.cache/
+*.pyo
+
+# Additional sensitive files
+*.pfx
+*.p12
+*.token
+.netrc
+.npmrc
+service-account*.json
+
+# Additional frontend caches
+.turbo/
+.pnpm-store/
+*.tsbuildinfo
+.vercel/
+.netlify/
+
+# Local AI tooling
+.claude/
+.cursor/
+
+# Editor and temporary files
+*.swp
+*.swo
+*.orig
+desktop.ini

@@ -1,0 +1,20 @@
+# StanceGraph
+
+StanceGraph models evidence about the public positions of political organizations over time. Its first case study is India's Cockroach Janta Party (CJP). The primary research question is whether documented organizational structure adds forecast information beyond text, actors, roles, disagreement, activity and stance history.
+
+## Reproduce the pilot
+
+With Python 3.13 and uv installed, run from the project root.
+
+    uv sync --locked --group retrieval
+    uv run --locked pytest -q
+    uv run --locked python scripts/build_cjp.py data/cjp work/cjp/pilot.json --attempts data/cjp/http_attempts.jsonl
+    uv run --locked stancegraph validate work/cjp/pilot.json
+    uv run --locked stancegraph audit work/cjp/pilot.json data/cjp/source_review.tsv work/cjp
+    uv run --locked stancegraph snapshot work/cjp/pilot.json 2026-09-24
+
+The audit emits JSON, a pending annotation CSV and typed Parquet files queryable in DuckDB. The build uses reviewed source metadata and researcher-written summaries. It can run offline after dependency installation. Retrieval and import instructions appear in the [data policy](docs/ETHICS_AND_DATA_POLICY.md) and [corpus audit](docs/CORPUS_FEASIBILITY.md).
+
+- [Project specification](docs/PROJECT_SPEC.md), [professor requirements](docs/PROFESSOR_REQUIREMENTS.md), and [architecture](docs/ARCHITECTURE.md)
+- [Literature and novelty matrix](docs/RELATED_WORK.md), [tool decisions](docs/DECISIONS.md), and [external validation sources](docs/EXTERNAL_DATA.md)
+- [Research plan](docs/RESEARCH_PLAN.md), [evaluation protocol](docs/EVALUATION_PROTOCOL.md), and [progress](docs/PROGRESS.md)

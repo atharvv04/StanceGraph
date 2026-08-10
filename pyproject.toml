@@ -1,0 +1,20 @@
+[project]
+name = "stancegraph"
+version = "0.1.0"
+description = "Research foundation and corpus audit for temporal organizational stance"
+requires-python = ">=3.11,<3.15"
+dependencies = ["pydantic>=2.11,<3", "duckdb>=1.4,<2"]
+
+[dependency-groups]
+dev = ["pytest>=8,<10"]
+retrieval = ["trafilatura>=2,<3"]
+
+[project.scripts]
+stancegraph = "stancegraph.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
