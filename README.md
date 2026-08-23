@@ -1,6 +1,6 @@
 # StanceGraph
 
-StanceGraph models evidence about the public positions of political organizations over time. Its first case study is India's Cockroach Janta Party (CJP). The primary research question is whether documented organizational structure adds forecast information beyond text, actors, roles, disagreement, activity and stance history.
+StanceGraph models evidence about the public positions of political organizations over time. Its first case study is India's Cockroach Janta Party (CJP). Current research evaluates whether changes in expressed positions can be distinguished from changes in who speaks, what gets covered, and how evidence is measured. Structural-community analysis and forecasting depend on additional evidence.
 
 ## Reproduce the pilot
 
@@ -18,3 +18,4 @@ The audit emits JSON, a pending annotation CSV and typed Parquet files queryable
 - [Project specification](docs/PROJECT_SPEC.md), [professor requirements](docs/PROFESSOR_REQUIREMENTS.md), and [architecture](docs/ARCHITECTURE.md)
 - [Literature and novelty matrix](docs/RELATED_WORK.md), [tool decisions](docs/DECISIONS.md), and [external validation sources](docs/EXTERNAL_DATA.md)
 - [Research plan](docs/RESEARCH_PLAN.md), [evaluation protocol](docs/EVALUATION_PROTOCOL.md), and [progress](docs/PROGRESS.md)
+- [Milestone 1 feasibility](docs/MILESTONE_1_FEASIBILITY.md) and [human annotation workflow](docs/ANNOTATION_GUIDE.md)

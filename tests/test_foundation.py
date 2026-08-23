@@ -4,8 +4,10 @@ import duckdb
 import pytest
 from pydantic import ValidationError
 
+from stancegraph.annotations import export_comparison, file_hash, import_sheet, packet, publish, write_sheet
 from stancegraph.cli import export_parquet
 from stancegraph.corpus import Corpus, annotation_sample
+from stancegraph.descriptive import aggregation_inputs, graph, matched_actors
 from stancegraph.schema import RoleAssignment, StanceObservation
 
 
@@ -129,3 +131,83 @@ def test_parquet_types_and_round_trip(synthetic, tmp_path):
         assert records == [("o1", None, "DATE"), ("o2", -2, "DATE")]
         assert connection.execute("SELECT count(*) FROM read_parquet(?)",
                                   [str(tmp_path / "relationships.parquet")]).fetchone() == (0,)
+
+
+def test_review_round_trip_and_explicit_adjudication(synthetic, tmp_path):
+    corpus = Corpus.model_validate(synthetic)
+    context = {"issues": {"i1": {"proposition": "Example target", "boundary": "Example boundary"}}}
+    rows = packet(corpus, context, "synthetic", {"o1"})
+    template = tmp_path / "template.csv"
+    write_sheet(template, rows)
+    submitted = tmp_path / "submitted.csv"
+    judgment = {"rating": "0", "zero_subtype": "mixed", "attribution_check": "confirmed",
+                "evidence_source_id": "d1", "evidence_span": "Synthetic source span",
+                "evidence_locator": "First paragraph"}
+    write_sheet(submitted, [{**rows[0], **judgment}])
+    reviews = import_sheet(template, submitted)
+    first = {"reviewer": "A", "stage": "review", "template_sha256": file_hash(template), "reviews": reviews}
+    with pytest.raises(ValueError, match="distinct reviewers"):
+        export_comparison(template, first, first)
+    compare_rows = export_comparison(template, first, {**first, "reviewer": "B"})
+    assert compare_rows[0]["rating"] == ""
+    comparison = tmp_path / "comparison.csv"
+    write_sheet(comparison, compare_rows)
+    adjudication = {"stage": "adjudicate", "reviewed_on": "2025-02-01",
+                    "template_sha256": file_hash(comparison), "reviews": reviews}
+    annotated = publish(corpus, comparison, adjudication)
+    assert annotated.observations[0].zero_subtype == "mixed"
+    assert annotated.observations[0].annotation_status == "human"
+    assert annotated.snapshot_ids(date(2025, 1, 31))["observations"] == ["o2"]
+    assert corpus.observations[0].annotation_status == "pending"
+
+
+def test_review_rejects_changed_target_or_false_neutrality(synthetic, tmp_path):
+    corpus = Corpus.model_validate(synthetic)
+    context = {"issues": {"i1": {"proposition": "Example target", "boundary": "Example boundary"}}}
+    row = packet(corpus, context, "synthetic", {"o1"})[0]
+    template, submitted = (tmp_path / filename for filename in ("template.csv", "submitted.csv"))
+    write_sheet(template, [row])
+    write_sheet(submitted, [{**row, "target_proposition": "Changed"}])
+    with pytest.raises(ValueError, match="protected packet field"):
+        import_sheet(template, submitted)
+    second = tmp_path / "second.csv"
+    write_sheet(second, [{**row, "rating": "0", "attribution_check": "uncertain",
+                             "evidence_source_id": "d1", "evidence_locator": "paragraph"}])
+    with pytest.raises(ValueError, match="zero requires neutral or mixed"):
+        import_sheet(template, second)
+
+
+def test_temporal_graph_withholds_end_evidence_and_unreleased_ratings(synthetic):
+    corpus = Corpus.model_validate(synthetic)
+    exported = graph(corpus, date(2025, 1, 12))
+    role = next(row for row in exported["edges"] if row["kind"] == "role_assignment")
+    assert role["properties"]["valid_until"] is None
+    assert role["properties"]["end_evidence_ids"] == []
+    assert "statement_issue" not in {row["kind"] for row in exported["edges"]}
+    assert {row["id"] for row in exported["evidence"]} == {"e1"}
+    nodes = {row["id"] for row in exported["nodes"]}
+    assert all(row["source"] in nodes and row["target"] in nodes for row in exported["edges"])
+
+
+def test_snapshot_withholds_relationship_to_future_document(synthetic):
+    synthetic["documents"].append({**synthetic["documents"][0], "id": "d2",
+                                   "published_on": "2025-01-19", "available_on": "2025-01-21"})
+    synthetic["relationships"] = [{"id": "signature", "organization_id": "org",
+                                   "source_person_id": "p1", "target_document_id": "d2",
+                                   "relation": "cosignatory", "evidence_ids": ["e1"],
+                                   "occurred_on": "2025-01-12"}]
+    corpus = Corpus.model_validate(synthetic)
+    assert corpus.snapshot_ids(date(2025, 1, 12))["relationships"] == []
+    assert corpus.snapshot_ids(date(2025, 1, 21))["relationships"] == ["signature"]
+
+
+def test_descriptive_aggregation_excludes_pending_and_does_not_fill_missing(synthetic):
+    corpus = Corpus.model_validate(synthetic)
+    result = aggregation_inputs(corpus, date(2025, 1, 1), date(2025, 1, 31), "equal_actor")
+    assert [(row["pair_id"], row["rating"]) for row in result["rows"]] == [("o2", -2)]
+    assert result["exclusions"]["without_usable_human_rating"] == 1
+    cohorts = matched_actors(result["rows"], [])
+    assert cohorts["org", "i2"] == {"matched": set(), "entrants": set(), "exits": {"p1"}}
+    matched = aggregation_inputs(corpus, date(2025, 1, 1), date(2025, 1, 31), "matched_actor",
+                                 comparison_actors={key: row["matched"] for key, row in cohorts.items()})
+    assert matched["rows"] == []

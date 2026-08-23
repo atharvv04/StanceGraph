@@ -108,6 +108,10 @@ class Corpus(BaseModel):
             raise ValueError("snapshot cutoff exceeds corpus cutoff")
         available = {row.id for row in self.evidence
                      if row.available_on and row.available_on <= cutoff}
+        evidence_documents = {row.document_id for row in self.evidence if row.id in available}
+        available_documents = evidence_documents | {
+            row.id for row in self.documents if row.available_on and row.available_on <= cutoff
+        }
 
         def supported(row):
             return bool(set(row.evidence_ids) & available)
@@ -136,6 +140,7 @@ class Corpus(BaseModel):
                 row.id for row in self.relationships
                 if supported(row) and row.source_person_id in persons
                 and (row.target_person_id is None or row.target_person_id in persons)
+                and (row.target_document_id is None or row.target_document_id in available_documents)
                 and row.occurred_on and row.occurred_on <= cutoff
                 and (row.valid_until is None or cutoff < row.valid_until
                      or not set(row.end_evidence_ids) & available)

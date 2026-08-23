@@ -117,6 +117,7 @@ class StanceObservation(Record):
     statement_id: str
     issue_id: str
     rating: int | None = Field(default=None, strict=True, ge=-2, le=2)
+    zero_subtype: Literal["neutral", "mixed"] | None = None
     epsilon_reason: EpsilonReason | None = None
     annotation_status: Literal["pending", "human", "machine"] = "pending"
     evidence_ids: list[str] = Field(min_length=1)
@@ -127,6 +128,8 @@ class StanceObservation(Record):
         values = int(self.rating is not None) + int(self.epsilon_reason is not None)
         if values != int(self.annotation_status != "pending"):
             raise ValueError("pending labels must be empty; completed labels require one rating or epsilon")
+        if self.zero_subtype is not None and self.rating != 0:
+            raise ValueError("zero subtype requires a numeric rating of zero")
         if self.annotation_status == "pending" and self.available_on is not None:
             raise ValueError("a pending rating has no availability date")
         return self
