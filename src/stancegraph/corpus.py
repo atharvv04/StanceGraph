@@ -5,7 +5,7 @@ from typing import TypeVar
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from .schema import (
-    Attribution, Document, ExternalEvent, Issue, Organization, Person, Provenance,
+    Attribution, Document, ExternalEvent, Issue, OfficialAccount, Organization, Person, Provenance,
     Record, Role, RoleAssignment, StanceObservation, Statement, StructuralRelationship,
 )
 
@@ -40,6 +40,7 @@ class Corpus(BaseModel):
     observations: list[StanceObservation]
     relationships: list[StructuralRelationship]
     external_events: list[ExternalEvent]
+    official_accounts: list[OfficialAccount] = []
 
     @model_validator(mode="after")
     def validate_links(self):
@@ -53,7 +54,7 @@ class Corpus(BaseModel):
         issues = tables["issues"]
         for collection in (
             self.persons, self.role_assignments, self.statements, self.observations,
-            self.relationships, self.external_events,
+            self.relationships, self.external_events, self.official_accounts,
         ):
             for row in collection:
                 require(row.evidence_ids, evidence, "evidence")
@@ -72,6 +73,8 @@ class Corpus(BaseModel):
             require([row.organization_id], organizations, "organization")
         for row in self.organizations:
             require([row.parent_id], organizations, "parent organization")
+        for row in self.official_accounts:
+            require([row.organization_id], organizations, "account organization")
         for row in self.role_assignments:
             require([row.person_id], persons, "person")
             require([row.role_id], roles, "role")
@@ -79,6 +82,9 @@ class Corpus(BaseModel):
         for row in self.statements:
             require([row.person_id], persons, "person")
             require([row.organization_id], organizations, "organization")
+            require([row.account_id], tables["official_accounts"], "official account")
+            if row.account_id and tables["official_accounts"][row.account_id].organization_id != row.organization_id:
+                raise ValueError(f"account belongs to a different organization: {row.id}")
         for row in self.observations:
             require([row.statement_id], statements, "statement")
             require([row.issue_id], issues, "issue")
@@ -123,6 +129,7 @@ class Corpus(BaseModel):
                       and (row.occurred_on is None or row.occurred_on <= cutoff)}
         return {
             "evidence": sorted(available),
+            "official_accounts": sorted(row.id for row in self.official_accounts if supported(row)),
             "persons": sorted(persons),
             "statements": sorted(statements),
             "observations": sorted(row.id for row in self.observations

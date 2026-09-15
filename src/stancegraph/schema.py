@@ -27,6 +27,13 @@ class Role(Record):
     title: str
 
 
+class OfficialAccount(Record):
+    organization_id: str
+    channel: Literal["website", "social"]
+    url: HttpUrl
+    evidence_ids: list[str] = Field(min_length=1)
+
+
 class Provenance(Record):
     document_id: str
     locator: str = Field(min_length=1)
@@ -90,6 +97,7 @@ class Statement(Record):
     attribution: Attribution
     uncertain_speaker: bool = False
     duplicate_group: str | None = None
+    account_id: str | None = None
 
     @model_validator(mode="after")
     def validate_speaker(self):
@@ -98,6 +106,8 @@ class Statement(Record):
             raise ValueError("identify one speaker or explicitly mark attribution uncertain")
         if self.attribution == Attribution.JOURNALIST_COMMENTARY and attributed:
             raise ValueError("journalist commentary cannot be attributed to the organization")
+        if self.account_id and not self.organization_voice:
+            raise ValueError("an official account must speak as the organization")
         return self
 
 
@@ -119,9 +129,11 @@ class StanceObservation(Record):
     rating: int | None = Field(default=None, strict=True, ge=-2, le=2)
     zero_subtype: Literal["neutral", "mixed"] | None = None
     epsilon_reason: EpsilonReason | None = None
-    annotation_status: Literal["pending", "human", "machine"] = "pending"
+    annotation_status: Literal["pending", "human", "machine", "ai", "human_reviewed_ai"] = "pending"
     evidence_ids: list[str] = Field(min_length=1)
     available_on: date | None = None
+    review_id: str | None = None
+    review_packet_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
     @model_validator(mode="after")
     def validate_rating(self):
@@ -132,6 +144,11 @@ class StanceObservation(Record):
             raise ValueError("zero subtype requires a numeric rating of zero")
         if self.annotation_status == "pending" and self.available_on is not None:
             raise ValueError("a pending rating has no availability date")
+        if self.annotation_status in {"ai", "human_reviewed_ai"}:
+            if not self.review_id or not self.available_on:
+                raise ValueError("AI-assisted labels require review provenance and availability")
+            if self.rating == 0 and self.zero_subtype is None:
+                raise ValueError("AI-assisted zero requires a neutral or mixed subtype")
         return self
 
 

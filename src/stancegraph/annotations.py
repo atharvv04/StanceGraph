@@ -82,7 +82,7 @@ def packet(corpus, context, version, pilot_ids):
     issue_rules = context["issues"]
     statements = tables["statements"]
     rows = []
-    corpus_hash = sha256(corpus.model_dump_json(exclude_none=True).encode()).hexdigest()
+    corpus_hash = corpus_fingerprint(corpus)
     for pair in sorted(corpus.observations, key=lambda item: item.id):
         statement = statements[pair.statement_id]
         if pair.annotation_status != "pending" or (pair.id not in pilot_ids and not attributable(statement)):
@@ -168,6 +168,11 @@ def file_hash(path):
     return sha256(path.read_bytes()).hexdigest()
 
 
+def corpus_fingerprint(corpus):
+    fields = {"official_accounts"} if not corpus.official_accounts else set()
+    return sha256(corpus.model_dump_json(exclude_none=True, exclude=fields).encode()).hexdigest()
+
+
 def export_comparison(template, first, second):
     _, rows = read_sheet(template)
     if not first["reviewer"] or not second["reviewer"] or first["reviewer"] == second["reviewer"]:
@@ -191,7 +196,7 @@ def export_comparison(template, first, second):
 
 def publish(corpus, comparison, adjudication):
     columns, rows = read_sheet(comparison)
-    corpus_hash = sha256(corpus.model_dump_json(exclude_none=True).encode()).hexdigest()
+    corpus_hash = corpus_fingerprint(corpus)
     if (not {"a_rating", "b_rating"}.issubset(columns) or
         any(row["corpus_sha256"] != corpus_hash for row in rows.values()) or
         adjudication.get("stage") != "adjudicate" or
@@ -221,6 +226,49 @@ def publish(corpus, comparison, adjudication):
     return Corpus.model_validate(content)
 
 
+def publish_human_reviewed_ai(corpus, template, completed, *, reviewed_on: date, human_review_code: str):
+    """Apply an identified human review to a separate copy of completed AI observations."""
+    if not human_review_code.strip():
+        raise ValueError("identify the human review event with a nonempty code")
+    reviews = import_sheet(template, completed)
+    if not reviews:
+        raise ValueError("no human decisions to apply")
+    tables = corpus.tables()
+    if reviews.keys() - tables["observations"].keys():
+        raise ValueError("human review includes unknown observation IDs")
+    _, rows = read_sheet(template)
+    digest = file_hash(completed)
+    packet_digest = file_hash(template)
+    content = corpus.model_dump()
+    for record in content["observations"]:
+        key = record["id"]
+        if key not in reviews:
+            continue
+        original = tables["observations"][key]
+        row = rows[key]
+        if row["statement_id"] != original.statement_id or row["issue_id"] != original.issue_id:
+            raise ValueError(f"the frozen statement–issue identity differs: {key}")
+        if original.annotation_status != "ai" or reviewed_on < original.available_on:
+            raise ValueError(f"human review requires an available AI-assessed pair: {key}")
+        if original.review_packet_sha256 and original.review_packet_sha256 != packet_digest:
+            raise ValueError(f"human review template is not the AI assessment's frozen packet: {key}")
+        judgment = Judgment.model_validate(reviews[key])
+        statement = tables["statements"][original.statement_id]
+        if statement.uncertain_speaker and judgment.rating is not None:
+            raise ValueError(f"resolve underlying attribution before publishing a rating: {key}")
+        selected = [ref for ref in statement.evidence_ids
+                    if tables["evidence"][ref].document_id == judgment.evidence_source_id]
+        if not selected:
+            raise ValueError(f"human review references unrelated evidence: {key}")
+        record.update(
+            annotation_status="human_reviewed_ai", available_on=reviewed_on,
+            rating=judgment.rating, zero_subtype=judgment.zero_subtype,
+            epsilon_reason=judgment.epsilon_reason, evidence_ids=selected,
+            review_id=f"human-review:{human_review_code}:{digest}:{original.review_id}",
+        )
+    return Corpus.model_validate(content)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -240,6 +288,11 @@ def main():
     final = sub.add_parser("publish")
     for name in ("corpus", "comparison", "adjudication", "output"):
         final.add_argument(name, type=Path)
+    assisted = sub.add_parser("publish-human-reviewed-ai")
+    for name in ("corpus", "template", "submitted", "output"):
+        assisted.add_argument(name, type=Path)
+    assisted.add_argument("--reviewer", required=True)
+    assisted.add_argument("--date", type=date.fromisoformat, required=True)
     args = parser.parse_args()
     if args.command == "export":
         corpus = Corpus.model_validate_json(args.corpus.read_bytes())
@@ -253,10 +306,14 @@ def main():
         first, second = (json.loads(path.read_text(encoding="utf-8")) for path in (args.first, args.second))
         write_sheet(args.output, export_comparison(args.template, first, second))
         return
-    if args.command == "publish":
+    if args.command in {"publish", "publish-human-reviewed-ai"}:
         corpus = Corpus.model_validate_json(args.corpus.read_bytes())
-        decisions = json.loads(args.adjudication.read_text(encoding="utf-8"))
-        result = publish(corpus, args.comparison, decisions)
+        if args.command == "publish":
+            decisions = json.loads(args.adjudication.read_text(encoding="utf-8"))
+            result = publish(corpus, args.comparison, decisions)
+        else:
+            result = publish_human_reviewed_ai(
+                corpus, args.template, args.submitted, reviewed_on=args.date, human_review_code=args.reviewer)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with args.output.open("x", encoding="utf-8") as stream:
             stream.write(result.model_dump_json(indent=2, exclude_none=True) + "\n")
