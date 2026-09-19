@@ -14,20 +14,29 @@ from .corpus import Corpus, attributable, observed_on
 Policy = Literal["statement", "equal_actor", "matched_actor", "role_aware", "official_only"]
 
 
-def attention(corpus):
+def attention(corpus, *, collapse_versions=False):
     tables = corpus.tables()
     evidence, documents = tables["evidence"], tables["documents"]
     statements = tables["statements"]
     rows = defaultdict(set)
+    versions = {}
     for pair in corpus.observations:
         statement = statements[pair.statement_id]
         if not attributable(statement):
             continue
         actor = statement.person_id or statement.organization_id
         day = observed_on(statement, evidence, documents)
-        rows[(statement.organization_id, actor, pair.issue_id, day.isoformat()[:7] if day else None)].add(
-            statement.id
-        )
+        prefix = (statement.organization_id, actor, pair.issue_id)
+        month = day.isoformat()[:7] if day else None
+        if collapse_versions and statement.duplicate_group:
+            key = (*prefix, statement.duplicate_group)
+            candidate = (day or date.max, statement.id)
+            if key not in versions or candidate < versions[key][0]:
+                versions[key] = (candidate, month)
+        else:
+            rows[(*prefix, month)].add(statement.id)
+    for (org, actor, issue, _), ((_, statement_id), month) in versions.items():
+        rows[(org, actor, issue, month)].add(statement_id)
     return [
         {"organization_id": org, "actor_id": actor, "issue_id": issue, "month": month,
          "unique_statements": len(ids), "statement_ids": sorted(ids)}
@@ -65,11 +74,18 @@ def graph(corpus, cutoff=None):
         row = tables["role_assignments"][key]
         edge("role_assignment", key, f"role:{row.role_id}", f"person:{row.person_id}",
              with_evidence(row, end=True))
+    for key in sorted(keep["official_accounts"]):
+        account = tables["official_accounts"][key]
+        edge("operates_account", key, f"organization:{account.organization_id}", f"account:{key}",
+             with_evidence(account))
     for key in sorted(keep["statements"]):
         row = tables["statements"][key]
-        source = f"person:{row.person_id}" if row.person_id else f"organization:{row.organization_id}"
+        account_id = row.account_id if row.account_id in keep["official_accounts"] else None
+        source = (f"person:{row.person_id}" if row.person_id else
+                  f"account:{account_id}" if account_id else f"organization:{row.organization_id}")
         kind = "candidate_attribution" if row.uncertain_speaker else "authorship"
         properties = with_evidence(row)
+        properties["account_id"] = account_id
         if row.person_id or row.organization_voice:
             edge(kind, key, source, f"statement:{key}", properties)
         for ref in properties["evidence_ids"]:
@@ -91,9 +107,13 @@ def graph(corpus, cutoff=None):
         row = tables["external_events"][key]
         for issue in row.issue_ids:
             edge("event_issue", f"{key}:{issue}", f"event:{key}", f"issue:{issue}", with_evidence(row))
+        for ref in sorted(set(row.evidence_ids) & keep["evidence"]):
+            edge("event_evidence", f"{key}:{ref}", f"event:{key}",
+                 f"document:{evidence[ref].document_id}", {"evidence_id": ref})
     kinds = {
         "organizations": "organization", "persons": "person", "roles": "role", "documents": "document",
         "statements": "statement", "issues": "issue", "external_events": "event",
+        "official_accounts": "account",
     }
     connected = {row[k] for row in edges for k in ("source", "target")}
     nodes = []
@@ -105,6 +125,8 @@ def graph(corpus, cutoff=None):
                 continue
             row = tables[table][key]
             values = with_evidence(row) if hasattr(row, "evidence_ids") else row.model_dump(mode="json")
+            if kind == "statement" and values["account_id"] not in keep["official_accounts"]:
+                values["account_id"] = None
             nodes.append({"id": node_id, "kind": kind, "properties": values})
     refs = [evidence[key].model_dump(mode="json") for key in sorted(keep["evidence"])]
     return {"as_of": cutoff.isoformat() if cutoff else None,

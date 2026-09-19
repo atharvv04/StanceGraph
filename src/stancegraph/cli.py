@@ -4,12 +4,11 @@ from datetime import date
 import json
 from pathlib import Path
 
-import duckdb
-
 from .corpus import Corpus, annotation_sample, audit
 
 
 def write_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2, default=str) + "\n",
                     encoding="utf-8")
 
@@ -42,6 +41,8 @@ def duck_type(field):
 
 
 def export_parquet(corpus, output):
+    import duckdb
+
     with duckdb.connect() as connection:
         for name, field in type(corpus).model_fields.items():
             if name == "cutoff":
