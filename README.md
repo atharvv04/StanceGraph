@@ -19,3 +19,12 @@ The audit emits JSON, a pending annotation CSV and typed Parquet files queryable
 - [Literature and novelty matrix](docs/RELATED_WORK.md), [tool decisions](docs/DECISIONS.md), and [external validation sources](docs/EXTERNAL_DATA.md)
 - [Research plan](docs/RESEARCH_PLAN.md), [evaluation protocol](docs/EVALUATION_PROTOCOL.md), and [progress](docs/PROGRESS.md)
 - [Milestone 1 feasibility](docs/MILESTONE_1_FEASIBILITY.md) and [human annotation workflow](docs/ANNOTATION_GUIDE.md)
+
+## Research pipeline
+
+With the local CJP AI release available, the backend can export the retrospective and cutoff-safe evidence graphs, ordinal distributions, composition accounting and controlled perturbation experiments. The AI labels support exploratory analysis. The static classifier benchmarks use their separately published human labels and native classes.
+
+    uv run --locked python -m stancegraph.research data/cjp-m2/corpus_ai.json describe results/m2/cjp --origin ai --disputed-group manifesto-defection --controlled-trials 200
+    uv run --locked python -m stancegraph.research data/cjp-m2/corpus_ai.json query results/m2/cjp/as-of.json --as-of 2026-11-27
+
+The [Milestone 2 results](docs/MILESTONE_2_RESULTS.md) record the reproduction commands and limitations. The [research data contract](docs/RESEARCH_DATA_CONTRACT.md) describes the graph and analytical outputs.

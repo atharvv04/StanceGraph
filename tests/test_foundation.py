@@ -64,7 +64,7 @@ def synthetic():
                         "evidence_ids": ["e1"], "attribution": "direct_quotation"}],
         "issues": [{"id": "i1", "title": "Example Issue", "proposition": "Example target"},
                    {"id": "i2", "title": "Other Issue", "proposition": "Other target"}],
-        "observations": [PAIR, {**PAIR, "id": "o2", "issue_id": "i2", "rating": -2,
+        "observations": [dict(PAIR), {**PAIR, "id": "o2", "issue_id": "i2", "rating": -2,
                                 "annotation_status": "human", "available_on": "2025-01-15"}],
         "relationships": [],
         "external_events": [{"id": "ev", "title": "Synthetic event", "occurred_on": "2025-01-05",

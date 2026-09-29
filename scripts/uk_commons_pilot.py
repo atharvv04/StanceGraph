@@ -7,6 +7,7 @@ import csv
 from datetime import datetime, timezone
 from hashlib import sha256
 from html import unescape
+from itertools import combinations
 import json
 from pathlib import Path
 import re
@@ -24,11 +25,11 @@ API = {
 }
 
 
-def fetch(job, root, offline, retry_timeouts=False):
+def fetch(job, root, offline, retry_timeouts=False, fetch_missing=False):
     key, url = job
     raw = root / f"{key}.raw"
     meta = root / f"{key}.json"
-    if offline:
+    if offline and (meta.exists() or not fetch_missing):
         receipt = json.loads(meta.read_text(encoding="utf-8"))
         if receipt["url"] != url:
             raise ValueError(f"source URL changed for {key}")
@@ -60,9 +61,9 @@ def fetch(job, root, offline, retry_timeouts=False):
     return key, body
 
 
-def fetch_all(jobs, root, offline, retry_timeouts=False):
+def fetch_all(jobs, root, offline, retry_timeouts=False, fetch_missing=False):
     with ThreadPoolExecutor(max_workers=4) as pool:
-        return dict(pool.map(lambda job: fetch(job, root, offline, retry_timeouts), jobs.items()))
+        return dict(pool.map(lambda job: fetch(job, root, offline, retry_timeouts, fetch_missing), jobs.items()))
 
 
 def text_of(html):
@@ -126,7 +127,7 @@ def write_csv(path, rows, fields=None):
         writer.writerows(rows)
 
 
-def run(config, out, offline, retry_timeouts=False):
+def run(config, out, offline, retry_timeouts=False, fetch_missing=False):
     out.mkdir(parents=True, exist_ok=True)
     raw = out / "raw"
     raw.mkdir(exist_ok=True)
@@ -138,7 +139,7 @@ def run(config, out, offline, retry_timeouts=False):
         "parlamint-persons": API["parlamint"].format("ParlaMint-GB-listPerson.xml"),
         "parlamint-sample": API["parlamint"].format(config["parlamint_sample"]),
     }
-    bodies = fetch_all(jobs, raw, offline, retry_timeouts)
+    bodies = fetch_all(jobs, raw, offline, retry_timeouts, fetch_missing)
     crosswalk = parlamint_crosswalk(bodies["parlamint-persons"])
     sample_raw = bodies["parlamint-sample"]
     sample_speakers = {row["Speaker_ID"] for row in csv.DictReader(
@@ -159,7 +160,7 @@ def run(config, out, offline, retry_timeouts=False):
     if len(members) > config["max_biographies"]:
         raise ValueError("candidate cohort exceeds the bounded biography budget")
     biographies = fetch_all({str(key): API["biography"].format(key) for key in members}, raw,
-                            offline, retry_timeouts)
+                            offline, retry_timeouts, fetch_missing)
     biogs = {int(key): json.loads(body)["value"] for key, body in biographies.items() if body}
     intervals = []
     roles = ("partyAffiliations", "houseMemberships", "governmentPosts", "oppositionPosts", "otherPosts")
@@ -194,6 +195,9 @@ def run(config, out, offline, retry_timeouts=False):
 
     coverage = defaultdict(Counter)
     speech_rows = []
+    proposition_hits = defaultdict(list)
+    screens = {row["id"]: [re.compile(regex, re.I) for regex in row["requirements"]]
+               for row in config.get("proposition_screens", [])}
     for turn in turns:
         member, day = turn["speaker_id"], turn["date"]
         biog = biogs.get(member, {})
@@ -206,6 +210,12 @@ def run(config, out, offline, retry_timeouts=False):
                       (not item["valid_until"] or day < item["valid_until"])]
         matches = crosswalk.get(member, [])
         signal = pattern.search(turn["text"])
+        proposition_ids = [
+            key for key, requirements in screens.items()
+            if all(requirement.search(turn["text"]) for requirement in requirements)
+        ]
+        for key in proposition_ids:
+            proposition_hits[key].append((member, day))
         day_count = coverage[day]
         day_count["candidate_turns"] += 1
         day_count["single_party"] += len(parties) == 1
@@ -219,6 +229,7 @@ def run(config, out, offline, retry_timeouts=False):
             "committee_roles": " | ".join(sorted({row["role"] for row in committees})),
             "parlamint_ids": " | ".join(matches),
             "matched_term": signal.group(0),
+            "proposition_screen": " | ".join(proposition_ids),
             "short_source_excerpt": turn["text"][max(0, signal.start() - 65):signal.end() + 90],
             "hansard_url": f"https://hansard.parliament.uk/Commons/{day}/debates/{turn['debate_id']}"
                            + (f"#{turn['turn_anchor']}" if turn["turn_anchor"] else ""),
@@ -262,6 +273,22 @@ def run(config, out, offline, retry_timeouts=False):
                                       for day, count in coverage.items()},
         "candidate_turns": len(speech_rows), "speakers": len(members),
         "speakers_both_dates": sorted(set.intersection(*speakers_by_day.values())),
+        "speakers_two_or_more_dates": sorted(
+            key for key, n in Counter(key for key, _ in participant_days).items() if n >= 2),
+        "speaker_overlap_by_date_pair": {
+            f"{a}/{b}": sorted(speakers_by_day[a] & speakers_by_day[b])
+            for a, b in combinations(sorted(speakers_by_day), 2)
+        },
+        "proposition_screen": {
+            key: {
+                "lexical_candidates": len(proposition_hits[key]),
+                "speakers_by_date": {day: sorted({member for member, date in proposition_hits[key] if date == day})
+                                     for day in sorted(speakers_by_day)},
+                "recurring_speakers": sorted(member for member, count in Counter(
+                    member for member, _ in set(proposition_hits[key])).items() if count >= 2),
+                "interpretation": "lexical screen only; requires manual proposition and stance review",
+            } for key in screens
+        },
         "missing_biographies": sorted(set(members) - biogs.keys()),
         "candidate_turns_unresolved_party": sum(row["party_match_count"] != 1 for row in speech_rows),
         "candidate_turns_without_commons_term": sum(not row["in_commons_term"] for row in speech_rows),
@@ -306,8 +333,11 @@ if __name__ == "__main__":
     parser.add_argument("config", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--offline", action="store_true", help="verify and reuse the local source receipts")
+    parser.add_argument("--fetch-missing", action="store_true",
+                        help="retrieve only sources without receipts during an offline extension")
     parser.add_argument("--retry-timeouts", action="store_true", help="reuse receipts and retry each timeout once")
     args = parser.parse_args()
-    if args.retry_timeouts and not args.offline:
-        parser.error("--retry-timeouts requires --offline to reuse successful receipts")
-    run(json.loads(args.config.read_text(encoding="utf-8-sig")), args.output, args.offline, args.retry_timeouts)
+    if (args.retry_timeouts or args.fetch_missing) and not args.offline:
+        parser.error("--retry-timeouts and --fetch-missing require --offline")
+    run(json.loads(args.config.read_text(encoding="utf-8-sig")), args.output, args.offline,
+        args.retry_timeouts, args.fetch_missing)
