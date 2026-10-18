@@ -160,7 +160,7 @@ class StructuralRelationship(Record):
     target_document_id: str | None = None
     relation: Literal["committee_membership", "zonal_assignment", "joint_press_briefing",
                       "coorganizer", "cosponsor", "cosignatory", "direct_interaction",
-                      "joint_public_action"]
+                      "joint_public_action", "party_affiliation"]
     occurred_on: date | None = None
     valid_until: date | None = None
     evidence_ids: list[str] = Field(min_length=1)
@@ -176,7 +176,7 @@ class StructuralRelationship(Record):
             raise ValueError("self relationships are unsupported")
         if self.relation == "cosignatory" and self.target_document_id is None:
             raise ValueError("cosignature requires a document endpoint")
-        if self.relation in {"committee_membership", "zonal_assignment"} and self.target_organization_id is None:
+        if self.relation in {"committee_membership", "zonal_assignment", "party_affiliation"} and self.target_organization_id is None:
             raise ValueError("organizational membership requires an organization endpoint")
         if (self.valid_until is not None) != bool(self.end_evidence_ids):
             raise ValueError("record a relationship end together with its own availability evidence")
