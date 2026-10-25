@@ -28,3 +28,11 @@ With the local CJP AI release available, the backend can export the retrospectiv
     uv run --locked python -m stancegraph.research data/cjp-m2/corpus_ai.json query results/m2/cjp/as-of.json --as-of 2026-11-27
 
 The [Milestone 2 results](docs/MILESTONE_2_RESULTS.md) record the reproduction commands and limitations. The [research data contract](docs/RESEARCH_DATA_CONTRACT.md) describes the graph and analytical outputs.
+
+## Testing with local temporary files
+
+Run this command if your Windows system temp directory is inaccessible. The runner allocates a unique pytest directory under ignored `work/` and executes the full suite.
+
+    uv run --locked python scripts/test_local.py -q
+
+The Phase A research scripts include two pinned CPU stance encoders, a latent-change evaluation at matched coverage, and typed multi-dataset exports for the future StanceGraph workspace. [Phase A results](docs/MILESTONE_3_PHASE_A.md)
