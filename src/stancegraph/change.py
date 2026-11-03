@@ -20,6 +20,37 @@ def contrasts(distribution, threshold):
     return fsum(value for rating, value in zip(RATINGS, distribution) if rating >= threshold)
 
 
+def decompose_contrast(
+    first: Mapping[str, float], second: Mapping[str, float],
+    first_weights: Mapping[str, float], second_weights: Mapping[str, float],
+):
+    """Account for a scalar contrast using only each window's observed actors."""
+    if not first or not second:
+        return None
+    matched = sorted(first.keys() & second.keys())
+    entrants = sorted(second.keys() - first.keys())
+    exits = sorted(first.keys() - second.keys())
+    total_a, total_b = fsum(first_weights.values()), fsum(second_weights.values())
+    wa = {actor: first_weights[actor] / total_a for actor in first}
+    wb = {actor: second_weights[actor] / total_b for actor in second}
+    level_a = fsum(wa[actor] * first[actor] for actor in first)
+    level_b = fsum(wb[actor] * second[actor] for actor in second)
+    within = fsum((wa[k] + wb[k]) / 2 * (second[k] - first[k]) for k in matched)
+    weight = fsum((first[k] + second[k]) / 2 * (wb[k] - wa[k]) for k in matched)
+    entry = fsum(wb[k] * second[k] for k in entrants)
+    exit_ = -fsum(wa[k] * first[k] for k in exits)
+    fixed_total = fsum(wa[k] for k in matched)
+    return {
+        "first": level_a, "second": level_b, "observed_change": level_b - level_a,
+        "within_overlap": within, "weight_overlap": weight, "newly_observed": entry,
+        "no_longer_observed": exit_,
+        "matched_equal_change": mean(second[k] - first[k] for k in matched) if matched else None,
+        "fixed_baseline_change": (
+            fsum(wa[k] * (second[k] - first[k]) for k in matched) / fixed_total if matched else None),
+        "reconstruction_residual": level_b - level_a - fsum((within, weight, entry, exit_)),
+    }
+
+
 def decompose(first: Iterable[Measurement], second: Iterable[Measurement],
               policy: Policy = "statement", role_factors: Mapping[str, float] | None = None):
     first, second = list(first), list(second)
@@ -29,7 +60,7 @@ def decompose(first: Iterable[Measurement], second: Iterable[Measurement],
     matched = sorted(a.keys() & b.keys())
     entrants = sorted(b.keys() - a.keys())
     exits = sorted(a.keys() - b.keys())
-    total_a, total_b = (fsum(item["weight"] for item in group.values()) for group in (a, b))
+    wa, wb = ({actor: item["weight"] for actor, item in group.items()} for group in (a, b))
     metrics = {}
     for threshold in (None, *THRESHOLDS):
         name = "score_mean" if threshold is None else f"p_ge_{threshold}"
@@ -38,25 +69,7 @@ def decompose(first: Iterable[Measurement], second: Iterable[Measurement],
             continue
         x = {actor: contrasts(p["distribution"], threshold) for actor, p in a.items()}
         y = {actor: contrasts(p["distribution"], threshold) for actor, p in b.items()}
-        wa = {actor: p["weight"] / total_a for actor, p in a.items()}
-        wb = {actor: p["weight"] / total_b for actor, p in b.items()}
-        level_a = fsum(wa[actor] * x[actor] for actor in a)
-        level_b = fsum(wb[actor] * y[actor] for actor in b)
-        within = fsum((wa[actor] + wb[actor]) / 2 * (y[actor] - x[actor]) for actor in matched)
-        weight = fsum((x[actor] + y[actor]) / 2 * (wb[actor] - wa[actor]) for actor in matched)
-        entry = fsum(wb[actor] * y[actor] for actor in entrants)
-        exit_ = -fsum(wa[actor] * x[actor] for actor in exits)
-        fixed_total = fsum(wa[actor] for actor in matched)
-        metrics[name] = {
-            "first": level_a, "second": level_b, "observed_change": level_b - level_a,
-            "within_overlap": within, "weight_overlap": weight, "newly_observed": entry,
-            "no_longer_observed": exit_,
-            "matched_equal_change": mean(y[actor] - x[actor] for actor in matched) if matched else None,
-            "fixed_baseline_change": (
-                fsum(wa[actor] * (y[actor] - x[actor]) for actor in matched) / fixed_total
-                if matched else None),
-            "reconstruction_residual": level_b - level_a - fsum((within, weight, entry, exit_)),
-        }
+        metrics[name] = decompose_contrast(x, y, wa, wb)
     return {
         "policy": policy, "continuing": matched, "newly_observed": entrants,
         "no_longer_observed": exits, "profiles_first": a, "profiles_second": b,
@@ -91,6 +104,19 @@ def percentile(values, fraction):
     index = (len(ordered) - 1) * fraction
     lower = int(index)
     return ordered[lower] + (ordered[min(lower + 1, len(ordered) - 1)] - ordered[lower]) * (index - lower)
+
+
+def sensitivity_interval(shifts: Mapping[str, float], removals, config: TransitionSettings):
+    """Return the conditional actor bootstrap and publisher/actor sensitivity envelope."""
+    rng = Random(config.seed)
+    values = list(shifts.values())
+    samples = [mean(rng.choices(values, k=len(values))) for _ in range(config.bootstrap_trials)]
+    lo, hi = (percentile(samples, level) for level in (0.025, 0.975))
+    influence = [mean(value for key, value in shifts.items() if key != actor)
+                 for actor in shifts] if len(shifts) > 1 else []
+    possible = [value for count, value in removals if count >= config.min_matched]
+    envelope = [min(lo, *possible, *influence), max(hi, *possible, *influence)]
+    return [lo, hi], influence, envelope if possible and len(possible) == len(removals) else None
 
 
 def transition(first: Iterable[Measurement], second: Iterable[Measurement],
@@ -132,20 +158,14 @@ def transition(first: Iterable[Measurement], second: Iterable[Measurement],
         estimate = mean(contrasts(y[k]["distribution"], config.threshold)
                         - contrasts(x[k]["distribution"], config.threshold) for k in cohort) if cohort else None
         decreased.append({"omitted_publisher": publisher, "matched": len(cohort), "estimate": estimate})
-    rng = Random(config.seed)
-    values = list(shifts.values())
-    samples = [mean(rng.choices(values, k=len(values))) for _ in range(config.bootstrap_trials)]
-    lo, hi = (percentile(samples, level) for level in (0.025, 0.975))
-    possible = [row["estimate"] for row in decreased if row["matched"] >= config.min_matched]
-    actor_influence = [mean(value for key, value in shifts.items() if key != actor)
-                       for actor in eligible] if len(eligible) > 1 else []
-    result.update(estimate=mean(values), interval=[lo, hi], source_sensitivity=decreased,
+    interval, actor_influence, envelope = sensitivity_interval(
+        shifts, [(row["matched"], row["estimate"]) for row in decreased], config)
+    result.update(estimate=mean(shifts.values()), interval=interval, source_sensitivity=decreased,
                   actor_leave_one_out=actor_influence)
-    if not possible or len(possible) != len(decreased):
+    if envelope is None:
         result["reason"] = "publisher_sensitivity_underdetermined"
         return result
-    lower, upper = min(lo, *possible, *actor_influence), max(hi, *possible, *actor_influence)
-    result["sensitivity_envelope"] = [lower, upper]
+    lower, upper = result["sensitivity_envelope"] = envelope
     margin = config.margin
     if lower > margin or upper < -margin:
         result.update(status="evidence_supported_change", reason="conditional_interval_excludes_margin")
