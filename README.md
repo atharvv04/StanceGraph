@@ -36,3 +36,5 @@ Run this command if your Windows system temp directory is inaccessible. The runn
     uv run --locked python scripts/test_local.py -q
 
 The Phase A research scripts include two pinned CPU stance encoders, a latent-change evaluation at matched coverage, and typed multi-dataset exports for the future StanceGraph workspace. [Phase A results](docs/MILESTONE_3_PHASE_A.md)
+
+The Phase A reference extension adds public human-coded discourse from the UK Commons and German nuclear phase-out, native binary graph exports, held-out reconstruction experiments and a Dutch ParlaMint–CHES feasibility audit. The [reference validation report](docs/REFERENCE_VALIDATION.md) records inputs, actual results, reproduction commands and limitations.
