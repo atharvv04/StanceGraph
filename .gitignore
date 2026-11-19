@@ -36,6 +36,11 @@ checkpoints/
 models/
 docs/
 AGENTS.md
+DESIGN.md
+PRODUCT.md
+
+# Frontend
+/frontend/public/review-data.json
 
 # Local databases
 *.duckdb

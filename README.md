@@ -2,6 +2,10 @@
 
 StanceGraph models evidence about the public positions of political organizations over time. Its first case study is India's Cockroach Janta Party (CJP). Current research evaluates whether changes in expressed positions can be distinguished from changes in who speaks, what gets covered, and how evidence is measured. Structural-community analysis and forecasting depend on additional evidence.
 
+## Research website and Studio
+
+The integrated application explores five discourse datasets, observed stance, dated evidence, frozen evaluation results and a live synthetic laboratory. The local build uses a separate allowlisted data bundle and one FastAPI service for the browser and API. See the [frontend build and preview instructions](frontend/README.md) and [deployment and data policy](docs/STUDIO_DEPLOYMENT.md).
+
 ## Reproduce the pilot
 
 With Python 3.13 and uv installed, run from the project root.
@@ -35,7 +39,7 @@ Run this command if your Windows system temp directory is inaccessible. The runn
 
     uv run --locked python scripts/test_local.py -q
 
-The Phase A research scripts include two pinned CPU stance encoders, a latent-change evaluation at matched coverage, and typed multi-dataset exports for the future StanceGraph workspace. [Phase A results](docs/MILESTONE_3_PHASE_A.md)
+The Phase A research scripts include two pinned CPU stance encoders, a latent-change evaluation at matched coverage, and typed multi-dataset exports consumed by Studio. [Phase A results](docs/MILESTONE_3_PHASE_A.md)
 
 The Phase A reference extension adds public human-coded discourse from the UK Commons and German nuclear phase-out, native binary graph exports, held-out reconstruction experiments and a Dutch ParlaMint–CHES feasibility audit. The [reference validation report](docs/REFERENCE_VALIDATION.md) records inputs, actual results, reproduction commands and limitations.
 
