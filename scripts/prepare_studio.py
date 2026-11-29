@@ -74,8 +74,13 @@ def pick(mapping, fields):
 def public_url(value):
     if not value:
         return None
-    parsed = urlsplit(str(value))
+    try:
+        parsed = urlsplit(str(value))
+    except ValueError:
+        return None
     if parsed.scheme not in ("https", "http") or not parsed.hostname or parsed.username or parsed.password:
+        return None
+    if parsed.hostname == "localhost" or parsed.hostname.endswith((".local", ".internal")):
         return None
     # Preserve a small set of publication identifiers, excluding arbitrary query data.
     from urllib.parse import parse_qsl, urlencode
@@ -266,7 +271,7 @@ def historical_benchmark(blob):
     })
 
 
-def experiment_blob(identifier, directory):
+def experiment_blob(identifier, directory, *, public=False):
     if identifier.endswith("_reconstruction"):
         directory = directory / REFS[identifier.startswith("nuclear")]
         return read(directory / "reconstruction.json")
@@ -283,15 +288,21 @@ def experiment_blob(identifier, directory):
             "calibration_ece", "multiclass_brier", "test_examples_per_second",
         )) for score in blob["payload"]["scores"]]})
     if identifier == "parlamint_ches":
-        return wrap(blob, pick(blob["payload"], (
+        payload = pick(blob["payload"], (
             "data_kind", "country", "survey_dimension", "survey_scale", "speech_scope",
             "pre_fieldwork_windows", "waves", "party_pairs_with_matched_speech_in_adjacent_reference_waves",
             "validated_directional_speech_observations", "organization_level_evaluation", "reason", "sources",
-        )))
+        ))
+        if public:
+            payload["waves"] = {key: pick(wave, ("expert_parties", "expert_nonmissing_dimension",
+                                "parties_with_coded_speech_and_outcome", "unique_matched_speakers", "counts"))
+                                for key, wave in payload["waves"].items()}
+            payload.pop("party_pairs_with_matched_speech_in_adjacent_reference_waves", None)
+        return wrap(blob, payload)
     return blob
 
 
-def build(output):
+def build(output, profile="public"):
     entries = []
     for entry in read(FINAL / "datasets.json")["payload"]:
         dataset = entry["id"]
@@ -299,7 +310,20 @@ def build(output):
         folder = output / "datasets" / dataset
         config = {**pick(entry, ("label_origin", "native_scale", "limitations")),
                   "id": dataset, "name": name, "title": title}
-        if dataset in INDIA:
+        if profile == "public" and dataset in (*INDIA, REFS[0]):
+            origin = PHASE if dataset in INDIA else REFERENCE
+            source = origin / dataset
+            coverage = read(source / "coverage.json")
+            scope = ("Public release has aggregate case-study counts. Actor and statement records require a separate rights review."
+                     if dataset in INDIA else "Public release has aggregate coverage. The scope of the annotation release terms needs confirmation for record-level redistribution.")
+            config.update(resources=["coverage"], graphs=[], windows={}, labels={}, claims={},
+                          license=scope, unavailable_reason=scope)
+            if dataset == REFS[0]:
+                config["source"] = "https://github.com/franzeder/dna-example"
+                coverage["payload"].pop("eligible_panels", None)
+                coverage["payload"].pop("document_date_corrections", None)
+            save(folder / "coverage.json", coverage)
+        elif dataset in INDIA:
             config["license"] = "Study metadata and source citations. Linked material remains under publisher terms."
             india_export(dataset, folder, config)
         elif dataset in REFS:
@@ -317,10 +341,10 @@ def build(output):
         entries.append(config)
     experiments = []
     for key, (title, directory, category) in EXPERIMENTS.items():
-        blob = experiment_blob(key, directory)
+        blob = experiment_blob(key, directory, public=profile == "public")
         experiments.append({"id": key, "title": title, "group": category, **pick(blob, ENVELOPE)})
         save(output / f"experiments/{key}.json", blob)
-    save(output / "registry.json", {"version": 1, "datasets": entries, "experiments": experiments})
+    save(output / "registry.json", {"version": 1, "profile": profile, "datasets": entries, "experiments": experiments})
     panels = []
     for title, key, variant in (
         ("Zurich · paired evidence", "angst_actual", None), ("Zurich · full reference", "angst_actual", "full_human_frame"),
@@ -346,10 +370,11 @@ def build(output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--profile", choices=("public", "local-review"), default="public")
     args = parser.parse_args()
     if args.out.resolve().exists() and any(args.out.resolve().iterdir()):
         parser.error("Use a fresh directory for each release build.")
-    entries, experiments = build(args.out)
+    entries, experiments = build(args.out, args.profile)
     files = list(args.out.rglob("*.json"))
     print(json.dumps({"datasets": len(entries), "experiments": len(experiments),
                       "files": len(files), "bytes": sum(file.stat().st_size for file in files)}))

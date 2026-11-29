@@ -1,0 +1,89 @@
+{
+  "reference_inputs": {
+    "eder.zip": {
+      "url": "https://codeload.github.com/franzeder/dna-example/zip/refs/heads/main",
+      "sha256": "aefe797ad25f41b970039688c1631c8f148b5df55b816800eee65f328bf21874",
+      "bytes": 10990105
+    },
+    "dna_example_UKIraqWar2003.dna": {
+      "path_in_archive": "dna-example-main/dna_example_UKIraqWar2003.dna",
+      "sha256": "c80036dd2f090daae76a92570f99acd39a02ab05bf3fd607c75b46f51e8053db",
+      "bytes": 2350080
+    },
+    "nuclear.rds": {
+      "url": "https://dataverse.harvard.edu/api/access/datafile/6439931",
+      "sha256": "48fa30c209aed63006e0d6d68fe9dc3ef744c47849c7383eea912526e27970eb",
+      "bytes": 15654
+    },
+    "nuclear-actors.csv": {
+      "url": "https://dataverse.harvard.edu/api/access/datafile/6439932",
+      "sha256": "306f91d795fe53b4ae78027858dd2f5da76c41b4c0f14413da361e9561130178",
+      "bytes": 15556
+    },
+    "nuclear.R": {
+      "url": "https://dataverse.harvard.edu/api/access/datafile/6443773",
+      "sha256": "4c86a47c2f2099796cb0c0793d58eda08c48f57329afa12f838050b493c0c19d",
+      "bytes": 12085
+    },
+    "angst.zip": {
+      "url": "https://zenodo.org/api/records/14713808/files/replication_files.zip/content",
+      "sha256": "3a4d5d00c3e0dff61f679489caf2e2bc90a918f6e02a0e21f93a9c88e5855659",
+      "bytes": 152227
+    },
+    "ches.csv": {
+      "url": "https://github.com/chesdata/chesdata.github.io/releases/download/ches-trend/1999-2024_CHES_dataset_meansV2.csv",
+      "sha256": "254384ab9f542bbaa62ec7e0dc36f2d0cc0471629c2c9587d0ecaed34914a033",
+      "bytes": 634466
+    },
+    "pm-org.xml": {
+      "url": "https://raw.githubusercontent.com/clarin-eric/ParlaMint/v5.0/Samples/ParlaMint-NL/ParlaMint-NL-listOrg.xml",
+      "sha256": "c6e8e2d76e2f124720310a3522249f70a59d4376d2d9f87f8524250ae9e5846b",
+      "bytes": 187407
+    },
+    "pm-person.xml": {
+      "url": "https://raw.githubusercontent.com/clarin-eric/ParlaMint/v5.0/Samples/ParlaMint-NL/ParlaMint-NL-listPerson.xml",
+      "sha256": "fb338f7f54c174adf5f3a89c3fe723aa7f7b1226a30333342a06137527a7a0d6",
+      "bytes": 335531
+    },
+    "pm-parties.tsv": {
+      "url": "https://raw.githubusercontent.com/clarin-eric/ParlaMint/v5.0/Build/Sources-TSV/CHES/CHES2ParlaMint-parties.tsv",
+      "sha256": "7ca0dbc4706a0f99cc39989f8ec9fb5ef7f5612df37f752029413b8e020be05f",
+      "bytes": 18540
+    },
+    "pm-nl-metadata.zip": {
+      "url": "https://data.crossda.hr/api/access/datafile/530",
+      "sha256": "034575c526dae851d9571b8e19f37b8bb3dcfba97369abb74ecd540a3a12517a",
+      "bytes": 11351579
+    }
+  },
+  "protocol_sha256_normalized_lf": {
+    "FINAL_RESEARCH_PROTOCOL.md": "3903d0c21e60459aad3ca06f5672dda86ed27ec8f839f7aacf558fadf97d7eb8",
+    "REFERENCE_PROTOCOL.md": "6f7a5a22c06567973c0fa906398cacb3a64d420d5657326933ba5b555bfb7a88"
+  },
+  "stress_profile_input_sha256": "a7579bb6d31d45e233c280da6c348a18ef0ad839a41373ebf88a55656b9f0120",
+  "stress_profile_projection_sha256": "3ed48f4fdf0559a0d65038299b7fa09334c9b7728df503635ce7677df5e86976",
+  "encoder": {
+    "model": "onnx-community/nli-deberta-v3-xsmall-ONNX",
+    "revision": "e8b96a58cbfed9e8d43932208db32a2a74a98e51",
+    "files": [
+      {
+        "path": "config.json",
+        "source": "https://huggingface.co/onnx-community/nli-deberta-v3-xsmall-ONNX/resolve/e8b96a58cbfed9e8d43932208db32a2a74a98e51/config.json",
+        "bytes": 1119,
+        "sha256": "325260849b9cb5997d44ab01bcfa1a636c4214bb216f68966a5768606b309b70"
+      },
+      {
+        "path": "tokenizer.json",
+        "source": "https://huggingface.co/onnx-community/nli-deberta-v3-xsmall-ONNX/resolve/e8b96a58cbfed9e8d43932208db32a2a74a98e51/tokenizer.json",
+        "bytes": 8648864,
+        "sha256": "4b4f60231058db4b5794e7b124bb7945bc8ade6719282de4d2e0372ee527b929"
+      },
+      {
+        "path": "model_quantized.onnx",
+        "source": "https://huggingface.co/onnx-community/nli-deberta-v3-xsmall-ONNX/resolve/e8b96a58cbfed9e8d43932208db32a2a74a98e51/onnx/model_quantized.onnx",
+        "bytes": 90681655,
+        "sha256": "917be49acaa1b850ff0328437f0b29fdf901381295ec098962224ab50807593e"
+      }
+    ]
+  }
+}

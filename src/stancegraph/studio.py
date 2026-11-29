@@ -6,6 +6,7 @@ from itertools import zip_longest
 import json
 import os
 from pathlib import Path
+from threading import BoundedSemaphore
 from typing import Annotated, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -53,6 +54,8 @@ def create_app(root: Path, web: Path | None = None):
     app = FastAPI(title="StanceGraph Studio API", version="1.0", docs_url="/api/docs", redoc_url=None,
                   openapi_url="/api/openapi.json")
     root = root.resolve()
+    web = web.resolve() if web is not None else None
+    worker_slots = BoundedSemaphore(2)
 
     @lru_cache(maxsize=24)
     def load(*segments):
@@ -61,8 +64,8 @@ def create_app(root: Path, web: Path | None = None):
             raise HTTPException(404, "Unknown resource.")
         try:
             return json.loads(path.read_bytes())
-        except FileNotFoundError as error:
-            raise HTTPException(503, "Studio data is unavailable. Prepare a Studio bundle first.") from error
+        except (OSError, ValueError) as error:
+            raise HTTPException(503, "This Studio resource could not be read from the release bundle.") from error
 
     def entry(dataset_id):
         return next((d for d in load("registry.json")["datasets"] if d["id"] == dataset_id), None)
@@ -99,6 +102,12 @@ def create_app(root: Path, web: Path | None = None):
         result = await call_next(request)
         result.headers["X-Content-Type-Options"] = "nosniff"
         result.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        result.headers["X-Frame-Options"] = "DENY"
+        if request.url.path == "/" or request.url.path.startswith("/studio"):
+            result.headers["Content-Security-Policy"] = (
+                "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+            )
         if request.url.path.startswith("/api/"):
             result.headers["Cache-Control"] = (
                 "public, max-age=120" if request.method == "GET" and result.status_code == 200
@@ -108,12 +117,21 @@ def create_app(root: Path, web: Path | None = None):
             result.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         return result
 
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(_request, error):
+        return JSONResponse({"detail": [{key: item[key] for key in ("type", "loc", "msg")}
+                                        for item in error.errors()]}, status_code=422)
+
     @app.get("/api/health")
     def health():
         try:
             registry = load("registry.json")
-        except HTTPException:
-            return JSONResponse({"status": "unavailable", "reason": "Studio bundle missing"}, status_code=503)
+            if not isinstance(registry.get("datasets"), list) or not (root / "research.json").is_file():
+                raise HTTPException(503)
+            if web is not None and (not (web / "index.html").is_file() or not (web / "assets").is_dir()):
+                raise HTTPException(503)
+        except (HTTPException, AttributeError, KeyError):
+            return JSONResponse({"status": "unavailable", "reason": "Studio release is incomplete"}, status_code=503)
         return {"status": "ready", "bundle_version": registry["version"], "datasets": len(registry["datasets"])}
 
     @app.get("/api/v1/registry")
@@ -148,13 +166,21 @@ def create_app(root: Path, web: Path | None = None):
         term = normalize_text(q)
         selected_window = None
         if window:
-            selected_window = next((w for w in config["windows"].get("discursive", []) if w["id"] == window), None)
+            candidates = config["windows"].get("discursive", []) + [w for w in config["windows"].get("heterogeneous", [])
+                                                                    if w["id"] != "all"]
+            selected_window = next((w for w in candidates if w["id"] == window), None)
             if selected_window is None:
                 raise HTTPException(404, "Unknown evidence window.")
         def matches(row):
             when = row.get("day")
-            if selected_window and not (when and selected_window["start"] <= when < selected_window["stop"]):
-                return False
+            if selected_window:
+                if not when:
+                    return False
+                if "start" in selected_window:
+                    if not selected_window["start"] <= when < selected_window["stop"]:
+                        return False
+                elif when[:7] != selected_window["id"]:
+                    return False
             return (
                 (not actor or row["actor_id"] == actor)
                 and (not claim or row.get("claim_id") == claim)
@@ -209,6 +235,7 @@ def create_app(root: Path, web: Path | None = None):
                     statements = eligible.copy()
                     eligible.update(v for e in edges if e["source"] in statements or e["target"] in statements
                                     for v in (e["source"], e["target"]))
+                    eligible.update(e["source"] for e in edges if e.get("kind") == "role_assignment" and e["target"] in eligible)
         if focus:
             if focus not in eligible:
                 eligible = set()
@@ -252,6 +279,28 @@ def create_app(root: Path, web: Path | None = None):
             raise HTTPException(404, "Unknown experiment.")
         return load("experiments", experiment_id + ".json")
 
+    @app.get("/api/v1/datasets/{dataset_id}/matrix", response_model=Envelope)
+    def matrix(dataset_id: str, window: Text, claim: Text = "", actor: Text = "", offset: Offset = 0,
+               claim_offset: Offset = 0):
+        config = dataset(dataset_id)
+        blob = graph_data(config, "actor_claim", window)
+        if not (data := blob["payload"]):
+            return blob
+        nodes = sorted(data["nodes"], key=lambda node: node["label"].casefold())
+        marker = f"claim:{claim}"
+        claims = [node for node in nodes if node["kind"] == "claim" and (not claim or node["id"] == marker)]
+        eligible_actors = {edge["source"] for edge in data["edges"] if not claim or edge["target"] == marker}
+        actors = [node for node in nodes if node["id"] in eligible_actors and (not actor or node["id"] == actor)]
+        rows = actors[offset:offset + 16]
+        columns = claims[claim_offset:claim_offset + 7]
+        left = {node["id"] for node in rows}
+        right = {node["id"] for node in columns}
+        return with_payload(blob, {
+            "actors": rows, "claims": columns, "actor_total": len(actors), "claim_total": len(claims),
+            "edges": [edge for edge in data["edges"] if edge["source"] in left and edge["target"] in right],
+            "offset": offset, "claim_offset": claim_offset,
+        })
+
     @lru_cache(maxsize=20)
     def lab_result(settings):
         data = run_lab(settings, include_trace=True)
@@ -266,6 +315,9 @@ def create_app(root: Path, web: Path | None = None):
         from starlette.concurrency import run_in_threadpool
         if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
             raise HTTPException(415, "A JSON settings object is required.")
+        declared_size = request.headers.get("content-length", "").lstrip("0")
+        if declared_size.isdecimal() and (len(declared_size) > 4 or int(declared_size) > 2048):
+            raise HTTPException(413, "Laboratory settings exceed the 2 KiB request limit.")
         contents = bytearray()
         async for chunk in request.stream():
             if len(contents) + len(chunk) > 2048:
@@ -275,11 +327,16 @@ def create_app(root: Path, web: Path | None = None):
             settings = LabParameters.model_validate_json(contents)
         except ValidationError as error:
             raise RequestValidationError(error.errors(include_input=False, include_context=False)) from error
-        return await run_in_threadpool(lab_result, settings)
+        if not worker_slots.acquire(blocking=False):
+            raise HTTPException(429, "The laboratory is busy. Try again shortly.", headers={"Retry-After": "1"})
+        try:
+            return await run_in_threadpool(lab_result, settings)
+        finally:
+            worker_slots.release()
 
-    if web is not None and (web / "index.html").is_file():
-        web = web.resolve()
-        app.mount("/assets", StaticFiles(directory=web / "assets"), name="studio-assets")
+    if web is not None:
+        if (web / "assets").is_dir():
+            app.mount("/assets", StaticFiles(directory=web / "assets"), name="studio-assets")
 
         @app.get("/", include_in_schema=False)
         @app.get("/studio", include_in_schema=False)
@@ -287,6 +344,8 @@ def create_app(root: Path, web: Path | None = None):
         def web_shell(screen: str = ""):
             if screen and screen not in {"overview", "graph", "stance", "measurement", "evidence", "laboratory", "experiments"}:
                 raise HTTPException(404, "Unknown Studio screen.")
+            if not (web / "index.html").is_file():
+                raise HTTPException(503, "The Studio frontend is unavailable.")
             return FileResponse(web / "index.html", headers={"Cache-Control": "no-cache"})
     return app
 

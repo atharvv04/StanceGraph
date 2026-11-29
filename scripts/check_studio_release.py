@@ -4,7 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from prepare_studio import FINAL, PHASE, REFERENCE, REFS, read
+from prepare_studio import FINAL, INDIA, PHASE, REFERENCE, REFS, read
 
 BLOCKED_FIELDS = {
     "quote", "full_text", "raw_text", "article_text", "body", "html", "evidence_summary",
@@ -27,16 +27,34 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
     parser.add_argument("--build", type=Path, default=Path("frontend/dist"))
+    parser.add_argument("--profile", choices=("public", "local-review"), default="public")
     args = parser.parse_args()
     registry = read(args.bundle / "registry.json")
+    assert registry["profile"] == args.profile
+    expected = {"registry.json", "research.json"}
+    for entry in registry["experiments"]:
+        expected.add(f"experiments/{entry['id']}.json")
+    for dataset in registry["datasets"]:
+        base = f"datasets/{dataset['id']}"
+        expected.update(f"{base}/{resource}.json" for resource in dataset["resources"])
+        for mode in dataset["graphs"]:
+            key = "discursive" if mode.startswith("actor_") else mode
+            expected.update(f"{base}/graph/{mode}/{window['id']}.json" for window in dataset["windows"][key])
+        if args.profile == "public" and dataset["id"] in (*INDIA, REFS[0]):
+            assert not dataset["graphs"] and dataset["resources"] == ["coverage"]
     hashes = {}
-    for file in sorted(args.bundle.rglob("*.json")):
+    for file in sorted(args.bundle.rglob("*")):
+        assert not file.is_symlink(), file
+        if file.is_dir():
+            continue
+        assert file.relative_to(args.bundle).as_posix() in expected, file
         content = file.read_bytes()
         text = content.decode("utf-8")
         body = json.loads(text)
         assert not any(marker in text for marker in LOCAL_MARKERS), file
         assert not (BLOCKED_FIELDS & set(keys(body))), file
         hashes[file.relative_to(args.bundle).as_posix()] = hashlib.sha256(content).hexdigest()
+    assert set(hashes) == expected
     assert len(registry["datasets"]) == 5
     assert all(d["id"] != "parlamint_ches" for d in registry["datasets"])
     uri_checks = 0
@@ -46,7 +64,7 @@ def main():
             candidates = list(item.get("resources", {}).values()) + ([relative] if relative else [])
             assert all((base / filename).resolve().exists() for filename in candidates)
             uri_checks += len(candidates)
-    for dataset in REFS:
+    for dataset in REFS if args.profile == "local-review" else REFS[1:]:
         raw = read(REFERENCE / dataset / "evidence.json")["payload"]
         projected = read(args.bundle / "datasets" / dataset / "evidence.json")["payload"]
         assert [(row["id"], row["native_label"], row["day"]) for row in raw["records"]] == [
@@ -71,8 +89,12 @@ def main():
                     assert pp["annotation_status"] in ("human", "machine")
                     assert pp.get("available_on") and pp["available_on"] <= body["as_of"]
     assert (args.build / "index.html").exists()
-    assert not list(args.build.rglob("review-data.json"))
-    print(json.dumps({"files": len(hashes), "registry_references": uri_checks, "labels_and_samples": "verified",
+    allowed_assets = {".js", ".css", ".woff", ".woff2", ".png"}
+    for item in args.build.rglob("*"):
+        assert not item.is_symlink(), item
+        if item.is_file() and item != args.build / "index.html":
+            assert item.relative_to(args.build).parts[0] == "assets" and item.suffix in allowed_assets, item
+    print(json.dumps({"profile": args.profile, "files": len(hashes), "registry_references": uri_checks, "labels_and_samples": "verified",
                       "sensitive_fields": "excluded", "case_operational_ratings": "availability-checked",
                       "bundle_sha256": hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()}, indent=2))
 

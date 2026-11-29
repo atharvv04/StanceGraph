@@ -1,0 +1,34 @@
+{
+  "models": {
+    "deberta-xsmall": {
+      "datasets": {
+        "semeval": {
+          "labels": [
+            "AGAINST",
+            "FAVOR",
+            "NONE"
+          ],
+          "development_fitted_native_head": {
+            "confusion": [
+              [
+                301,
+                204,
+                210
+              ],
+              [
+                57,
+                183,
+                64
+              ],
+              [
+                57,
+                54,
+                119
+              ]
+            ]
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,6 +1,8 @@
 """Small Studio service test fixtures exercise the public wire contract."""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, Event
 
 import pytest
 from fastapi.testclient import TestClient
@@ -24,6 +26,7 @@ def client(tmp_path):
         {"id": "study", "graphs": ["actor_claim"], "resources": ["coverage", "evidence"],
          "windows": {"discursive": [{"id": "2020", "start": "2020-01-01", "stop": "2021-01-01"}]}},
     ], "experiments": [{"id": "historical"}]})
+    write("research.json", {})
     write("datasets/study/coverage.json", wrap({"observations": 2}))
     write("datasets/study/evidence.json", wrap([
         {"id": "1", "actor": "Research Speaker", "actor_id": "a", "claim_id": "care", "day": "2020-03-01", "native_label": "1"},
@@ -105,4 +108,56 @@ def test_missing_bundle_is_unavailable(tmp_path):
     with TestClient(create_app(tmp_path)) as client:
         assert client.get("/api/health").status_code == 503
         assert client.get("/api/v1/registry").status_code == 503
+
+
+def test_matrix_preserves_signed_counts_and_scope(client):
+    path = "/api/v1/datasets/study/matrix"
+    result = client.get(path, params={"window": "2020", "claim": "care"}).json()["payload"]
+    assert result["actor_total"] == 2 and result["claim_total"] == 1
+    assert [(e["native_label"], e["count"]) for e in result["edges"]] == [("1", 2), ("0", 1)]
+    row = client.get(path, params={"window": "2020", "offset": 1}).json()["payload"]
+    assert [e["native_label"] for e in row["edges"]] == ["0"]
+    assert client.get(path, params={"window": "unknown"}).status_code == 404
+
+
+def test_invalid_request_omits_submitted_values_and_missing_static_is_graceful(client, tmp_path):
+    response = client.post("/api/v1/laboratory", json={"seed": "invalid-test-value"})
+    assert response.status_code == 422 and "invalid-test-value" not in response.text
+    assert client.get('/api/v1/datasets/study/evidence', params={"limit": 500}).status_code == 422
+    assert client.get('/api/v1/datasets/study/evidence', params={"offset": 11111}).status_code == 422
+    with TestClient(create_app(tmp_path, tmp_path / 'missing-dist')) as broken:
+        assert broken.get('/api/health').status_code == 503
+        assert broken.get('/studio/graph').status_code == 503
+        assert broken.get('/studio/unregistered').status_code == 404
+
+
+def test_unreadable_bundle_returns_generic_failure(tmp_path):
+    (tmp_path / 'registry.json').write_text('invalid-json', encoding='utf-8')
+    with TestClient(create_app(tmp_path)) as failed:
+        response = failed.get('/api/v1/registry')
+        assert response.status_code == 503
+        assert str(tmp_path) not in response.text and 'invalid-json' not in response.text
+
+
+def test_laboratory_rejects_over_capacity_then_recovers(client, monkeypatch):
+    connected = Barrier(3, timeout=5)
+    release = Event()
+
+    def delayed(settings, **kwargs):
+        connected.wait()
+        assert release.wait(5)
+        return run_lab(settings, **kwargs)
+
+    monkeypatch.setattr("stancegraph.studio.run_lab", delayed)
+    route = "/api/v1/laboratory"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(client.post, route, json={"seed": seed}) for seed in (173, 195)]
+        try:
+            connected.wait()
+            retry = client.post(route, json={"seed": 112})
+            assert retry.status_code == 429 and retry.headers["retry-after"] == "1"
+        finally:
+            release.set()
+        assert all(f.result().status_code == 200 for f in futures)
+    assert client.post(route, json={"seed": 173}).status_code == 200
 
