@@ -6,7 +6,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { chromium } from 'playwright';
 
 const base = process.env.STANCEGRAPH_URL ?? 'http://127.0.0.1:8767';
-const folder = fileURLToPath(new URL('../../work/production/review/', import.meta.url));
+const folder = process.env.STANCEGRAPH_REVIEW_DIR ?? fileURLToPath(new URL('../../work/production/review/', import.meta.url));
 const browser = await chromium.launch({ executablePath: process.env.STANCEGRAPH_CHROME || undefined, headless: true });
 const widths = {
   desktop: [1440, 1000], large: [1920, 1080], laptop: [1280, 800], mobile: [390, 844], tablet: [820, 950],
@@ -24,6 +24,7 @@ const routes = {
 const audit = { browser: browser.version(), routes: [], interactions: [], fonts: [], performance: {}, viewports: widths };
 const localPath = (size, name) => path.join(folder, 'screenshots', size, name + '.png');
 async function capture(page, size, name, fullPage = false) {
+  if (fullPage) await page.evaluate(() => { window.scrollTo({ top: 0, behavior: 'instant' }); });
   await page.screenshot({ path: localPath(size, name), fullPage, animations: 'disabled' });
 }
 
@@ -68,6 +69,22 @@ async function validateDesktop(page) {
   checked('Keyboard skip, three local fonts, reduced motion and live public demonstration');
 
   await open(page, 'graph');
+  const cell = page.locator('.matrix-cell').first();
+  await cell.focus();
+  await page.keyboard.press('Enter');
+  await page.getByText(/matching records in this window/).waitFor();
+  const shared = page.url();
+  await page.reload();
+  await page.getByText(/matching records in this window/).waitFor();
+  assert.equal(page.url(), shared);
+  await capture(page, 'desktop', 'graph-matrix-evidence');
+  await check(page, 'desktop', 'matrix-evidence', 0);
+  await page.getByRole('button', { name: 'Next actors' }).click();
+  await page.getByText(/Actors 17–/).waitFor();
+  await page.getByRole('button', { name: 'Next claims' }).click();
+  await page.getByText(/Claims 8–/).waitFor();
+  checked('Matrix pagination, keyboard evidence selection and shareable selection');
+  await page.getByRole('button', { name: 'Network', exact: true }).click();
   await page.getByText(/98 nodes \/ 270 edges in window/).waitFor();
   await page.getByLabel('Claim', { exact: true }).selectOption('22 - war');
   await page.getByLabel('Inspect', { exact: true }).selectOption('actor:T Blair');
@@ -162,7 +179,14 @@ async function validateDesktop(page) {
   assert.ok(payload.trace.some(row => row.stage === 'speaker_replacement'));
   await page.getByRole('heading', { name: 'Custom perturbation' }).waitFor();
   await page.getByText(/Observation trace ·/).click();
+  await page.getByRole('button', { name: 'Next records' }).click();
+  await page.getByText(/13–/).waitFor();
+  await page.getByLabel('Operation', { exact: true }).selectOption('speaker_replacement');
+  await page.getByRole('region', { name: 'Synthetic observation trace' }).getByText('speaker replacement').first().waitFor();
   await capture(page, 'desktop', 'laboratory-combined', true);
+  await check(page, 'desktop', 'laboratory-trace', 0);
+  const repeated = await page.request.post(base + '/api/v1/laboratory', { data: payload.parameters });
+  assert.deepEqual((await repeated.json()).payload, payload);
   await page.getByRole('button', { name: 'Reset laboratory' }).click();
   await page.getByRole('heading', { name: 'Unperturbed fixture' }).waitFor();
   checked('Combined live Python perturbation, trace, abstention and reset');
@@ -201,6 +225,10 @@ try {
     if (size === 'mobile') {
       await open(page, 'graph');
       assert.equal(await page.getByRole('button', { name: 'List', exact: true }).getAttribute('aria-pressed'), 'true');
+      await page.getByRole('button', { name: 'Matrix', exact: true }).click();
+      await page.getByRole('region', { name: 'Signed actor–claim matrix' }).waitFor();
+      await capture(page, 'mobile', 'graph-matrix');
+      await check(page, 'mobile', 'matrix', 0);
       await page.getByRole('button', { name: 'Open Studio navigation' }).click();
       await page.getByRole('navigation', { name: 'Studio navigation' }).getByText('Evidence', { exact: true }).click();
       await page.getByRole('heading', { level: 1, name: 'Evidence' }).waitFor();
@@ -218,6 +246,14 @@ try {
   await page.getByRole('button', { name: 'Retry' }).click();
   await page.getByRole('heading', { level: 1, name: 'Overview' }).waitFor();
   checked('API failure, explicit state and recovery');
+  const labURL = '**/api/v1/laboratory';
+  await page.route(labURL, route => route.fulfill({ status: 503, json: { detail: 'Laboratory temporarily unavailable' } }));
+  await page.goto(base + '/studio/laboratory');
+  await page.getByRole('heading', { name: 'Laboratory execution unavailable' }).waitFor();
+  await page.unroute(labURL);
+  await page.getByRole('button', { name: 'Retry execution' }).click();
+  await page.getByText('33 statements').first().waitFor();
+  checked('Failed laboratory request retains settings and can be retried');
   await writeFile(path.join(folder, 'BROWSER_CHECKS.json'), JSON.stringify(audit, null, 2) + '\n');
   const failures = audit.routes.filter(r => r.horizontalOverflow > 0 || r.issues.length);
   if (failures.length) console.error(JSON.stringify(failures, null, 2));

@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowRight, BookOpen, CodeXml } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useResource } from './api';
+import { studioPath, useResource } from './api';
 import { pp, repository } from './data';
 import figure from '../public/quantification-change.png?url';
 import { defaults, executeLab, type LiveOutput } from './LabResults';
@@ -79,7 +79,8 @@ export default function Research() {
           <figure className="model-figure"><ol aria-label="Evidence model">
             {['Role', 'Person', 'Comment', 'Rating', 'Issue'].map((step, i, all) => <li key={step}>
               <span>{step}</span>{i < all.length - 1 && <ArrowRight size={15} aria-hidden="true" />}</li>)}
-          </ol><figcaption>Figure 2. Role validity, occurrence and availability have separate dates. The rating belongs to the statement–issue relationship.</figcaption></figure>
+          </ol><figcaption>Figure 2. Role validity, occurrence and availability have separate dates. The rating belongs to the statement–issue relationship.{' '}
+            <Link to={studioPath('graph', { dataset: 'cjp', mode: 'role-chain', claim: 'vote' })}>Inspect the CJP electoral-roll graph</Link></figcaption></figure>
           <p>The evaluation compares counting and classification-error correction with equal-actor and continuing-cohort estimates. Missing-evidence bounds state the assumed share explicitly.</p>
         </div>
       </section>
@@ -99,7 +100,7 @@ export default function Research() {
               <figcaption>Change MAE in percentage points for four evaluation frames. <Source href={repository + '/blob/main/scripts/figures_final_research.py'}>Figure reproduction script</Source></figcaption>
             </figure>
           </details>
-          <Link className="read-link" to="/studio/measurement">Explore reference and measurement assumptions <ArrowRight size={15} aria-hidden="true" /></Link>
+          <Link className="read-link" to={studioPath('measurement', { dataset: 'angst-zurich-transport', evaluation: 'angst_actual', estimand: 'fixed_clean_roster' })}>Inspect the paired Zurich evaluation <ArrowRight size={15} aria-hidden="true" /></Link>
         </div>
       </section>
       <section className="editorial-width editorial-section" id="datasets">
@@ -108,11 +109,15 @@ export default function Research() {
           {data ? <dl className="corpus-list">
             {data.references.map(ref => <div key={ref.id}><dt>{ref.name}</dt>
               <dd>Published human annotations · {ref.records.toLocaleString('en-US')} imported records · binary polarity</dd>
-              <dd><Source href={ref.url}>Replication material</Source></dd></div>)}
+              <dd><Source href={ref.url}>Replication material</Source>{' '}
+                <Link className="read-link" to={ref.id === 'eder-iraq-commons' ? studioPath('experiments', { experiment: 'eder_tfidf_actual' }) : studioPath('graph', { dataset: ref.id, mode: 'actor_claim', view: 'matrix' })}>
+                  {ref.id === 'eder-iraq-commons' ? 'Inspect the Commons evaluation' : 'Explore the signed matrix'}</Link></dd></div>)}
             <div><dt>Zurich sustainable transport</dt><dd>Paired published human codes and automated predictions. Native labels are support, opposition and irrelevant.</dd>
-              <dd><Source href="https://doi.org/10.5281/zenodo.14713808">Replication material</Source></dd></div>
+              <dd><Source href="https://doi.org/10.5281/zenodo.14713808">Replication material</Source>{' '}
+                <Link className="read-link" to={studioPath('stance', { dataset: 'angst-zurich-transport', claim: 'more_biking', windowPolicy: 'fixed_calendar' })}>Compare the cycling trajectory</Link></dd></div>
             {data.cases.map(c => <div key={c.id}><dt>{c.id.toUpperCase()} case study</dt>
-              <dd>{c.ratings} occurrence-dated AI-adjudicated ratings across {c.windows} issue-months. All {c.insufficient} strict comparisons returned insufficient evidence.</dd></div>)}
+              <dd>{c.ratings} occurrence-dated AI-adjudicated ratings across {c.windows} issue-months. All {c.insufficient} strict comparisons returned insufficient evidence.</dd>
+              <dd><Link className="read-link" to={studioPath('overview', { dataset: c.id })}>Inspect {c.id.toUpperCase()} coverage</Link></dd></div>)}
           </dl> : <RequestState state={summary} title="Loading cohort coverage" />}
         </div>
       </section>

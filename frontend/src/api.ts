@@ -9,6 +9,7 @@ export type Dataset = {
   id: string; name: string; title: string; native_scale: string; label_origin: string; license: string;
   limitations: string[]; resources: string[]; graphs: string[]; windows: Record<string, Window[]>;
   labels: Record<string, string>; claims: Record<string, string>; definitions?: Record<string, string>; source?: string;
+  unavailable_reason?: string;
 };
 export type ExperimentEntry = { id: string; title: string; group: string; schema_version: string; kind: string };
 export type Registry = { version: number; datasets: Dataset[]; experiments: ExperimentEntry[] };
@@ -18,6 +19,8 @@ export type EdgeRecord = { id: string; source: string; target: string; kind?: st
 export type GraphPage = { nodes: NodeRecord[]; edges: EdgeRecord[]; window_nodes: number; window_edges: number;
   eligible_nodes: number; eligible_edges: number; page_edges: number; kinds: string[]; relations: string[];
   offset: number; limit: number; projection: string };
+export type MatrixPage = { actors: NodeRecord[]; claims: NodeRecord[]; edges: EdgeRecord[];
+  actor_total: number; claim_total: number; offset: number; claim_offset: number };
 export type Page<T> = { rows: T[]; total: number; offset: number; limit: number; relationships?: EdgeRecord[] };
 export type EvidenceRow = { id: string | number; actor_id: string; actor: string; organization?: string | null;
   claim_id?: string | null; day?: string | null; date_semantics?: string; upstream_day?: string | null;
@@ -44,11 +47,12 @@ export const datasetApi = (id: string, route: string, values: Record<string, str
 
 export async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
-  const result = await response.json();
+  const result = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new Error(typeof result.detail === 'string' ? result.detail :
+    throw new Error(typeof result?.detail === 'string' ? result.detail :
       response.status === 422 ? 'Check the request values and try again.' : 'The analytical service did not return this resource.');
   }
+  if (!result || typeof result !== 'object') throw new Error('The analytical service returned an unreadable response.');
   return result as T;
 }
 const cache = new Map<string, { value: unknown; loaded: number }>();

@@ -49,6 +49,17 @@ export function Metadata({ entries }: { entries: [string, unknown][] }) {
     <div key={label}><dt>{label}</dt><dd>{formatValue(value)}</dd></div>)}</dl>;
 }
 
+export function CoverageAlternative({ dataset, reason }: { dataset: Dataset; reason: string }) {
+  const coverage = useResource<Envelope<Record<string, unknown>>>(datasetApi(dataset.id, 'resources/coverage'));
+  const record = coverage.value?.payload;
+  const entities = record?.entities as Record<string, number> | undefined;
+  const tagged = record?.human as Record<string, number> | undefined;
+  const count = record?.observations ?? entities?.observations ?? tagged?.rows;
+  return <><p>{dataset.unavailable_reason ?? reason}</p>
+    {typeof count === 'number' && <p>{count.toLocaleString()} observations in the source coverage report.</p>}
+    <Link className="read-link" to={studioPath('overview', { dataset: dataset.id })}>Open dataset coverage</Link></>;
+}
+
 export function Overview({ registry }: { registry: Registry }) {
   const { dataset, change } = useDataset(registry);
   const coverage = useResource<Envelope<Record<string, unknown>>>(datasetApi(dataset.id, 'resources/coverage'));
@@ -80,7 +91,7 @@ export function Overview({ registry }: { registry: Registry }) {
         {dataset.source && <Source href={dataset.source}>Reference release</Source>}
         <div className="view-links">
           {dataset.graphs.length > 0 && <Link className="read-link" to={studioPath('graph', { dataset: dataset.id })}>Graph Explorer <ArrowRight size={14} /></Link>}
-          <Link className="read-link" to={studioPath('stance', { dataset: dataset.id })}>Stance Analysis <ArrowRight size={14} /></Link>
+          {dataset.resources.includes('trajectories') && <Link className="read-link" to={studioPath('stance', { dataset: dataset.id })}>Stance Analysis <ArrowRight size={14} /></Link>}
           {dataset.resources.includes('evidence') && <Link className="read-link" to={studioPath('evidence', { dataset: dataset.id })}>Source evidence <ArrowRight size={14} /></Link>}
         </div>
       </aside>
@@ -143,8 +154,9 @@ export function Evidence({ registry }: { registry: Registry }) {
       {source && <span>Source {source}</span>}{window && <span>Window {window}</span>}
       <button type="button" className="button secondary" onClick={() => { select(null); set({}, true); }}>Clear filters</button>
     </div>}
-    {data.pending || data.error ? <RequestState state={data} /> : !table ? <Empty title="Evidence view unavailable"><p>{data.value?.reason}</p></Empty>
-      : table.total === 0 ? <Empty title="No evidence matches"><p>Change the claim or clear the filters.</p></Empty>
+    {data.pending || data.error ? <RequestState state={data} /> : !table ? <Empty title="Evidence view unavailable">
+      <CoverageAlternative dataset={dataset} reason={data.value?.reason ?? 'This release supplies aggregate evidence only.'} /></Empty>
+      : table.total === 0 ? <Empty title="No evidence matches"><p>0 matching records. Change the claim or clear the filters.</p></Empty>
       : <div className={row ? 'evidence-layout has-inspector' : 'evidence-layout'}>
         <section className="analysis-surface"><div className="panel-title"><div><h2>Evidence index</h2>
           <p>{table.total.toLocaleString()} records · {provenance(dataset.label_origin)} · source locators</p></div></div>

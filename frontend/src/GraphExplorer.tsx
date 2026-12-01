@@ -3,9 +3,9 @@ import { Crosshair, Minus, Plus, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { claims, datasetApi, provenance, studioPath, useResource, words, type Dataset, type EdgeRecord, type Envelope,
-  type EvidenceRow, type GraphPage, type NodeRecord, type Page, type Registry, type Window } from './api';
+  type EvidenceRow, type GraphPage, type MatrixPage, type NodeRecord, type Page, type Registry, type Window } from './api';
 import { period, type Slice } from './data';
-import { DatasetSelect, EvidenceDetail, Metadata, PageHead, RequestState, TextSearch, useDataset } from './StudioViews';
+import { CoverageAlternative, DatasetSelect, EvidenceDetail, PageHead, RequestState, TextSearch, useDataset } from './StudioViews';
 import { Empty, Segments, Select, Source } from './ui';
 
 const modes: Record<string, string> = {
@@ -16,6 +16,10 @@ const columns = ['organization', 'role', 'person', 'account', 'statement', 'docu
 const kindColor: Record<string, string> = {
   role: '#966b45', person: '#365c86', organization: '#365647', issue: '#222823', claim: '#222823',
   statement: '#694b61', document: '#64716c', event: '#8d592e', account: '#365647',
+};
+const columnLabels: Record<string, string> = {
+  organization: 'Organizations', role: 'Roles', person: 'People', account: 'Accounts',
+  statement: 'Comments', document: 'Documents', event: 'Events', issue: 'Issues', claim: 'Claims',
 };
 
 function layout(data: GraphPage) {
@@ -58,12 +62,24 @@ function Canvas({ data, dataset, selected, choose }: {
   useEffect(() => {
     if (!root.current) return;
     const positions = layout(data);
-    const labelAll = data.nodes.length < 28;
+    const labelAll = data.nodes.length < 24;
     const elements: ElementDefinition[] = data.nodes.map(n => ({
       data: { id: n.id, display: n.kind === 'claim' ? dataset.claims[n.id.slice(6)] ?? n.label : n.label,
         color: kindColor[n.kind] ?? '#526057' }, position: positions.get(n.id),
-      classes: [n.kind, ...((labelAll || ['issue', 'role', 'claim'].includes(n.kind)) ? ['labelled'] : [])],
+      classes: [n.kind, ...((labelAll || ['issue', 'role', 'claim'].includes(n.kind)) ? ['labelled'] : []),
+        ...(data.projection === 'actor_claim' && n.kind !== 'claim' ? ['actor-lane'] : [])],
     }));
+    const guides = new Map<string, number>();
+    if (!data.projection.startsWith('actor_')) {
+      for (const node of data.nodes) {
+        const x = positions.get(node.id)!.x;
+        guides.set(node.kind, Math.min(x, guides.get(node.kind) ?? x));
+      }
+      for (const [kind, x] of guides) {
+        elements.push({ data: { id: 'column-guide:' + kind, display: columnLabels[kind] ?? words(kind), color: '#526057' },
+          classes: 'column-guide', position: { x, y: -13 }, selectable: false, grabbable: false });
+      }
+    }
     for (const e of data.edges) {
       const direction = e.native_label == null ? '' : dataset.labels[e.native_label];
       elements.push({ data: { id: e.id, source: e.source, target: e.target, weight: 1 + Math.min(2, Math.sqrt(e.count ?? 1) * .5) },
@@ -77,15 +93,20 @@ function Canvas({ data, dataset, selected, choose }: {
           'font-family': 'IBM Plex Sans', 'font-size': 11, 'text-valign': 'center', 'text-halign': 'right',
           'text-margin-x': 5, 'text-background-opacity': .93, 'text-background-color': '#FAFBF8',
           'text-wrap': 'ellipsis', 'text-max-width': '106px' } },
-        { selector: 'node.labelled, node.focused', style: { label: 'data(display)' } },
+        { selector: 'node.labelled, node.focused, node.column-guide', style: { label: 'data(display)' } },
+        { selector: '.column-guide', style: { width: 1, height: 1, 'background-opacity': 0, 'font-weight': 600,
+          color: '#365647', 'font-size': 14, events: 'no' } },
+        { selector: '.actor-lane', style: { 'text-halign': 'left', 'text-margin-x': -5 } },
         { selector: '.issue, .claim, .role, .organization', style: { shape: 'round-rectangle', width: 13, height: 13 } },
         { selector: '.document', style: { shape: 'triangle' } },
         { selector: 'node.focused', style: { 'border-color': '#B9CA9E', 'border-width': 4, 'z-index': 100, 'font-weight': 600 } },
-        { selector: 'edge', style: { 'curve-style': 'bezier', width: 'data(weight)', opacity: data.nodes.length > 26 ? .30 : .65, 'line-color': '#64716C' } },
+        { selector: 'edge', style: { 'curve-style': 'bezier', width: 'data(weight)', opacity: data.nodes.length > 26 ? .21 : .58, 'line-color': '#64716C' } },
         { selector: 'edge.support', style: { 'line-color': '#365C86' } },
         { selector: 'edge.opposition', style: { 'line-color': '#8D592E', 'line-style': 'dashed' } },
         { selector: 'edge.candidate', style: { 'line-style': 'dotted' } },
         { selector: 'edge.focused', style: { opacity: 1, 'z-index': 10 } },
+        { selector: 'edge.unrelated', style: { opacity: .07 } },
+        { selector: 'node.unrelated', style: { opacity: .37 } },
       ],
     });
     cy.on('tap', 'node', event => click.current(event.target.id()));
@@ -97,8 +118,13 @@ function Canvas({ data, dataset, selected, choose }: {
   }, [data, dataset]);
   useEffect(() => {
     if (!core.current) return;
-    core.current.elements().removeClass('focused');
-    core.current.getElementById(selected).addClass('focused').connectedEdges().addClass('focused');
+    const cy = core.current;
+    cy.elements().removeClass('focused unrelated');
+    const node = cy.getElementById(selected);
+    if (!node.length) return;
+    const neighborhood = node.closedNeighborhood();
+    cy.elements().difference(neighborhood).not('.column-guide').addClass('unrelated');
+    node.addClass('focused').connectedEdges().addClass('focused');
   }, [data, selected]);
   function zoom(delta: number) {
     const cy = core.current;
@@ -117,29 +143,30 @@ function windowName(window: Window) {
 }
 function evidenceParams(node: NodeRecord, mode: string, window: string) {
   const id = node.id.slice(node.id.indexOf(':') + 1);
-  const time = mode.startsWith('actor_') ? window : '';
+  const time = window === 'all' || mode === 'operational' ? '' : window;
   if (node.kind === 'claim' || node.kind === 'issue') return { claim: id, window: time };
-  if (node.kind === 'statement') return { statement: id };
-  if (node.kind === 'document') return { source: id };
+  if (node.kind === 'statement') return { statement: id, window: time };
+  if (node.kind === 'document') return { source: id, window: time };
   if (['person', 'organization'].includes(node.kind) && mode.startsWith('actor_')) return { actor: id, window: time };
-  if (node.kind === 'person' || node.kind === 'account') return { actor: id };
+  if (node.kind === 'person' || node.kind === 'account') return { actor: id, window: time };
   return {};
 }
 
-function Inspector({ dataset, node, mode, window, close, expand }: {
-  dataset: Dataset; node: NodeRecord; mode: string; window: string; close: () => void; expand: () => void;
+function Inspector({ dataset, node, mode, window, close, expand, pairClaim }: {
+  dataset: Dataset; node: NodeRecord; mode: string; window: string; close: () => void; expand?: () => void; pairClaim?: string;
 }) {
-  const filters = evidenceParams(node, mode, window);
+  const filters = pairClaim ? { ...evidenceParams(node, mode, window), claim: pairClaim } : evidenceParams(node, mode, window);
   const evidence = useResource<Envelope<Page<EvidenceRow>>>(
     Object.keys(filters).length && mode !== 'operational' ? datasetApi(dataset.id, 'evidence', { ...filters, limit: 3 }) : null);
-  const detail = useResource<Envelope<Page<NodeRecord>>>(datasetApi(dataset.id, 'lookup', { mode, window, node: node.id }));
+  const detail = useResource<Envelope<Page<NodeRecord>>>(pairClaim ? null : datasetApi(dataset.id, 'lookup', { mode, window, node: node.id }));
   const related = detail.value?.payload?.relationships ?? [];
   return <aside className="inspector" aria-label="Evidence inspector">
     <div className="instrument-strip">Evidence inspector <button type="button" className="icon-button" onClick={close} aria-label="Close evidence inspector"><X size={16} /></button></div>
     <div className="inspector-main" aria-live="polite">
       <h2>{node.label}</h2><p className="muted">{words(node.kind)} · {mode === 'operational' ? 'Availability-filtered snapshot' : provenance(dataset.label_origin)}</p>
-      <p className="claim-definition">{String(node.properties?.proposition ?? dataset.definitions?.[node.id.slice(6)] ?? '')}</p>
-      <button type="button" className="button secondary" onClick={expand}>Focus neighbourhood</button>
+      <p className="claim-definition">{String(node.properties?.proposition ?? dataset.definitions?.[pairClaim ?? node.id.slice(6)] ?? '')}</p>
+      {expand && <button type="button" className="button secondary" onClick={expand}>Focus neighbourhood</button>}
+      {pairClaim && evidence.value?.payload && <p className="scope-line">{evidence.value.payload.total} matching records in this window</p>}
       {related.length > 0 && <details className="node-relations"><summary>{related.length} linked records in this window</summary>
         <ul>{related.slice(0, 16).map(e => <li key={e.id}>{words(e.kind ?? dataset.labels[e.native_label ?? ''] ?? 'edge')}: <span className="num">{e.source} → {e.target}</span>
           {e.properties?.rating != null && <> · Rating {String(e.properties.rating)}</>}
@@ -160,8 +187,40 @@ function Inspector({ dataset, node, mode, window, close, expand }: {
   </aside>;
 }
 
+function SignedMatrix({ data, dataset, active, choose }: { data: MatrixPage; dataset: Dataset; active: string;
+  choose: (actor: string, claim: string) => void }) {
+  const byPair = new Map<string, EdgeRecord[]>();
+  const key = (actor: string, claim: string) => JSON.stringify([actor, claim]);
+  for (const edge of data.edges) {
+    const id = key(edge.source, edge.target);
+    byPair.set(id, [...(byPair.get(id) ?? []), edge]);
+  }
+  return <div className="table-scroll matrix-scroll" tabIndex={0} role="region" aria-label="Signed actor–claim matrix">
+    <table className="signed-matrix"><caption>Recorded stance codes in the selected window</caption>
+      <thead><tr><th scope="col">Actor</th>{data.claims.map(claim =>
+        <th scope="col" key={claim.id} title={claim.label}>{dataset.claims[claim.id.slice(6)] ?? claim.label}</th>)}</tr></thead>
+      <tbody>{data.actors.map(actor => <tr key={actor.id}><th scope="row">{actor.label}</th>
+        {data.claims.map(claim => {
+          const edges = byPair.get(key(actor.id, claim.id));
+          if (!edges) return <td key={claim.id} className="matrix-missing"><span aria-hidden="true">·</span><span className="sr-only">No coded observation</span></td>;
+          const direction = (edge: EdgeRecord) => dataset.labels[edge.native_label ?? ''];
+          const code = (edge: EdgeRecord) => direction(edge) === 'support' ? '+' : direction(edge) === 'opposition' ? '−' : '?';
+          const claimName = dataset.claims[claim.id.slice(6)] ?? claim.label;
+          const label = edges.map(edge => edge.count == null ? 'Count unavailable' : (direction(edge) ?? 'Label unavailable') + ' ' + edge.count).join(', ');
+          return <td key={claim.id}><button type="button" className="matrix-cell" aria-pressed={active === key(actor.id, claim.id.slice(6))}
+            aria-label={actor.label + ', ' + claimName + ', ' + label + ' (' + edges.map(edge => code(edge) + (edge.count ?? '')).join(' ') + ')'}
+            onClick={() => choose(actor.id, claim.id.slice(6))}>
+            {edges.map(edge => <span key={edge.id} className={'matrix-' + (direction(edge) ?? 'unknown')}>{code(edge)}{edge.count ?? ''}</span>)}
+          </button></td>;
+        })}</tr>)}</tbody>
+    </table>
+  </div>;
+}
+
 export default function GraphExplorer({ registry }: { registry: Registry }) {
-  const { dataset, params, set, change } = useDataset(registry, 'eder-iraq-commons');
+  const fallback = registry.datasets.find(d => d.id === 'eder-iraq-commons' && d.graphs.length)?.id ??
+    registry.datasets.find(d => d.graphs.length)?.id;
+  const { dataset, params, set, change } = useDataset(registry, fallback);
   const rawMode = params.get('mode') ?? '';
   const mode = dataset.graphs.includes(rawMode) ? rawMode : dataset.graphs[0] ?? '';
   const timeKey = mode.startsWith('actor_') ? 'discursive' : dataset.windows[mode] ? mode : 'all';
@@ -178,10 +237,22 @@ export default function GraphExplorer({ registry }: { registry: Registry }) {
   const focus = params.get('focus') ?? '';
   const offset = Math.max(0, Number(params.get('offset')) || 0);
   const depth = Math.min(3, Math.max(1, Number(params.get('depth')) || 1));
-  const [viewer, setViewer] = useState<'network' | 'list'>(() => matchMedia('(max-width: 680px)').matches ? 'list' : 'network');
+  const [mobile] = useState(() => matchMedia('(max-width: 680px)').matches);
+  const view = params.get('view');
+  const defaultView = mobile ? 'list' : mode === 'actor_claim' && !claim ? 'matrix' : 'network';
+  const viewer = view === 'matrix' && mode === 'actor_claim' ? 'matrix'
+    : view === 'list' || view === 'network' ? view : !view ? defaultView : 'network';
+  const matrixActor = params.get('matrix_actor') ?? '';
+  const matrixClaim = params.get('matrix_claim') ?? '';
+  const claimOffset = Number(params.get('claim_offset')) || 0;
   const [selected, select] = useState('');
   const [search, setSearch] = useState('');
-  const data = useResource<Envelope<GraphPage>>(window ? datasetApi(dataset.id, 'graph', { mode, window, claim, kind, relation, focus, offset, depth }) : null);
+  const data = useResource<Envelope<GraphPage>>(window && viewer !== 'matrix' ? datasetApi(dataset.id, 'graph', { mode, window, claim, kind, relation, focus, offset, depth }) : null);
+  const matrixQuery = useResource<Envelope<MatrixPage>>(window && viewer === 'matrix' ? datasetApi(dataset.id, 'matrix', {
+    window, claim, offset, claim_offset: claimOffset, actor: focus.startsWith('actor:') ? focus : '',
+  }) : null);
+  const matrix = matrixQuery.value?.payload;
+  const chosenActor = matrix?.actors.find(node => node.id === matrixActor);
   const nodeSearch = useResource<Envelope<Page<NodeRecord>>>(window && search ? datasetApi(dataset.id, 'lookup', { mode, window, q: search, limit: 40 }) : null);
   const graph = data.value?.payload;
   const active = graph?.nodes.find(n => n.id === (selected || focus));
@@ -189,7 +260,7 @@ export default function GraphExplorer({ registry }: { registry: Registry }) {
   function moveWindow(value: string) {
     select('');
     setSearch('');
-    set({ window: value, offset: '', focus: '', depth: '' });
+    set({ window: value, offset: '', focus: '', depth: '', matrix_actor: '', matrix_claim: '', claim_offset: '' });
   }
   const controls = <><button className="button secondary" disabled={index <= 0} onClick={() => moveWindow(windows[index - 1].id)}>Previous window</button>
     <button className="button secondary" disabled={index >= windows.length - 1} onClick={() => moveWindow(windows[index + 1].id)}>Next window</button></>;
@@ -198,9 +269,14 @@ export default function GraphExplorer({ registry }: { registry: Registry }) {
     <div className="analysis-toolbar">
       <DatasetSelect registry={registry} dataset={dataset} change={id => { select(''); setSearch(''); change(id); }} />
       {mode && <Select label="Graph mode" value={mode} options={dataset.graphs.map(value => ({ value, label: modes[value] }))}
-        onChange={value => { select(''); setSearch(''); set({ mode: value, window: '', offset: '', focus: '', kind: '', relation: '', depth: '' }); }} />}
+        onChange={value => {
+          const key = value.startsWith('actor_') ? 'discursive' : dataset.windows[value] ? value : 'all';
+          const compatible = dataset.windows[key]?.some(item => item.id === window);
+          select(''); setSearch('');
+          set({ mode: value, window: compatible ? window : '', offset: '', focus: '', kind: '', relation: '', depth: '', matrix_actor: '', matrix_claim: '', claim_offset: '' });
+        }} />}
       {windows.length > 0 && <Select label="Observation window" value={window} options={windows.map(w => ({ value: w.id, label: windowName(w) }))} onChange={moveWindow} />}
-      {canFilterClaim && <Select label="Claim" value={claim} options={claims(dataset)} onChange={v => set({ claim: v, offset: '', focus: '' })} />}
+      {canFilterClaim && <Select label="Claim" value={claim} options={claims(dataset)} onChange={v => set({ claim: v, offset: '', focus: '', matrix_actor: '', matrix_claim: '', claim_offset: '' })} />}
     </div>
     {windows.length > 1 && <div className="temporal-strip">
       <div className="timeline-buttons" aria-label="Graph timeline">{windows.map(w => {
@@ -210,34 +286,63 @@ export default function GraphExplorer({ registry }: { registry: Registry }) {
       })}</div>
       <div className="timeline-actions">{controls}</div>
     </div>}
-    {mode && <details className="graph-filter" open={viewer !== 'list' || !matchMedia('(max-width: 680px)').matches}><summary>Search and filters</summary>
+    {mode && viewer !== 'matrix' && <details className="graph-filter" open={!mobile}><summary>Search and filters</summary>
       <div className="analysis-toolbar graph-secondary">
       <TextSearch key={dataset.id + mode + window} label="Find actor, role, organization or claim" initial="" onSearch={setSearch} />
       {graph && <><Select label="Entity type" value={kind} options={[{ value: '', label: 'All entity types' }, ...graph.kinds.map(value => ({ value, label: words(value) }))]} onChange={v => set({ kind: v, offset: '' })} />
         {graph.relations.length > 0 && <Select label="Relationship" value={relation} options={[{ value: '', label: 'All relationships' }, ...graph.relations.map(value => ({ value, label: dataset.labels[value] ?? words(value) }))]} onChange={v => set({ relation: v, offset: '' })} />}</>}
     </div></details>}
-    {search && <div className="filter-context">
+    {search && viewer !== 'matrix' && <div className="filter-context">
       {nodeSearch.pending || nodeSearch.error ? <RequestState state={nodeSearch} title="Searching entities" /> : <>
         <span>{nodeSearch.value?.payload?.total ?? 0} matching entities</span>
         {nodeSearch.value?.payload?.rows.length ? <Select label="Focus result" value={focus} onChange={v => { select(v); set({ focus: v, claim: '', kind: '', relation: '', offset: '', depth: '' }); }}
           options={[{ value: '', label: 'Choose an entity' }, ...nodeSearch.value.payload.rows.map(n => ({ value: n.id, label: n.label }))]} /> : null}</>}
     </div>}
-    {graph && <div className="graph-mode-row">
+    {(graph || matrix || mode === 'actor_claim') && <div className="graph-mode-row">
       <div className="view-links">
         {focus && <><button className="button secondary" type="button" onClick={() => set({ focus: '', depth: '', offset: '' })}>Reset focus</button>
           <button className="button secondary" type="button" disabled={depth === 3} onClick={() => set({ depth: String(depth + 1), offset: '' })}>Expand by one hop</button></>}
-        <span className="muted">{graph.window_nodes} nodes / {graph.window_edges} edges in window</span>
+        {graph && <span className="muted">{graph.window_nodes} nodes / {graph.window_edges} edges in window</span>}
+        {matrix && <span className="muted">{matrix.actor_total} actors × {matrix.claim_total} claims in scope</span>}
       </div>
-      <Segments label="Graph view" value={viewer} onChange={setViewer} options={[{ value: 'network', label: 'Network' }, { value: 'list', label: 'List' }]} />
+      <Segments label="Graph view" value={viewer} onChange={value => set({ view: value, offset: '', claim_offset: '', matrix_actor: '', matrix_claim: '' })} options={[
+        { value: 'network', label: 'Network' }, { value: 'list', label: 'List' }, ...(mode === 'actor_claim' ? [{ value: 'matrix', label: 'Matrix' }] : []),
+      ]} />
     </div>}
-    {!mode ? <Empty title="Graph unavailable for this dataset"><p>Zurich supplies aggregate reconstruction and trajectories. Its article-level graph is excluded from this distribution.</p>
-      <Link className="read-link" to={studioPath('stance', { dataset: dataset.id })}>Open stance trajectories</Link></Empty>
+    {!mode ? <Empty title="Graph unavailable for this dataset"><CoverageAlternative dataset={dataset} reason="This release supplies aggregate evidence for this dataset." />
+      {dataset.resources.includes('trajectories') && <p><Link className="read-link" to={studioPath('stance', { dataset: dataset.id })}>Open stance trajectories</Link></p>}</Empty>
+      : viewer === 'matrix' ? (matrixQuery.pending || matrixQuery.error ? <RequestState state={matrixQuery} title="Loading signed matrix" />
+        : !matrix?.actors.length || !matrix.claims.length ? <Empty title="No matrix cells in this scope"><p>{matrixQuery.value?.reason ?? 'Choose another claim or window, or reset the matrix scope.'}</p>
+          <button className="button secondary" onClick={() => set({ claim: '', offset: '', claim_offset: '', focus: '' })}>Reset matrix scope</button></Empty>
+        : <div className={'graph-workarea' + (chosenActor ? '' : ' inspector-hidden')}>
+          <section className="graph-panel" aria-label="Temporal graph"><div className="instrument-strip">Signed actor–claim matrix</div>
+            <div className="graph-legend" aria-label="Matrix legend"><span>+ Support</span><span>− Opposition</span><span>· No coded observation</span><span>? Label unavailable</span></div>
+            <SignedMatrix data={matrix} dataset={dataset} active={JSON.stringify([matrixActor, matrixClaim])}
+              choose={(matrix_actor, matrix_claim) => set({ matrix_actor, matrix_claim })} />
+            <div className="pagination"><span>Actors {matrix.offset + 1}–{matrix.offset + matrix.actors.length} of {matrix.actor_total}</span>
+              <button className="button secondary" disabled={!matrix.offset} onClick={() => set({ offset: String(Math.max(0, offset - 16)), matrix_actor: '', matrix_claim: '' })}>Previous actors</button>
+              <button className="button secondary" disabled={matrix.offset + matrix.actors.length >= matrix.actor_total} onClick={() => set({ offset: String(offset + 16), matrix_actor: '', matrix_claim: '' })}>Next actors</button></div>
+            <div className="pagination"><span>Claims {matrix.claim_offset + 1}–{matrix.claim_offset + matrix.claims.length} of {matrix.claim_total}</span>
+              <button className="button secondary" disabled={!matrix.claim_offset} onClick={() => set({ claim_offset: String(Math.max(0, claimOffset - 7)), matrix_actor: '', matrix_claim: '' })}>Previous claims</button>
+              <button className="button secondary" disabled={matrix.claim_offset + matrix.claims.length >= matrix.claim_total} onClick={() => set({ claim_offset: String(claimOffset + 7), matrix_actor: '', matrix_claim: '' })}>Next claims</button></div>
+          </section>
+          {chosenActor && <Inspector dataset={dataset} node={chosenActor} mode={mode} window={window} pairClaim={matrixClaim}
+            close={() => set({ matrix_actor: '', matrix_claim: '' })} />}
+        </div>)
       : data.pending || data.error ? <RequestState state={data} title="Loading graph window" />
-      : !graph?.nodes.length ? <Empty title="No graph observations in this view"><p>{data.value?.reason ? words(data.value.reason) : 'Select a different window or clear the current filters.'}</p>
+      : !graph?.nodes.length ? <Empty title="No graph observations in this view"><p>{data.value?.reason ? words(data.value.reason) :
+        '0 matching nodes. The selected window contains ' + (graph?.window_nodes ?? 0) + ' nodes across all filters.'}</p>
         <button className="button secondary" type="button" onClick={() => set({ kind: '', relation: '', claim: '', offset: '', focus: '' })}>Clear filters</button></Empty>
       : <div className={'graph-workarea' + (active ? '' : ' inspector-hidden')}>
         <section className="graph-panel" aria-label="Temporal graph">
           <div className="instrument-strip"><div>{modes[mode]}</div><span>{graph.nodes.length} of {graph.eligible_nodes} eligible nodes · {graph.edges.length} of {graph.eligible_edges} eligible edges</span></div>
+          <div className="graph-legend" aria-label="Graph legend">
+            {mode === 'actor_claim' ? <div className="line-legend"><span><i /> Support</span><span><i className="opposition" /> Opposition</span><span>Choose a node to highlight its edges.</span></div>
+              : mode.startsWith('actor_') ? <span>{mode === 'actor_agreement' ? 'Agreement' : 'Disagreement'} across coded claims</span>
+              : <>{columns.filter(kind => graph.nodes.some(n => n.kind === kind)).map(kind => <span key={kind}>
+                <i className="entity-key" style={{ backgroundColor: kindColor[kind] }} />{columnLabels[kind]}</span>)}
+                {mode === 'role-chain' && <span>Rating appears on the comment–issue link.</span>}</>}
+          </div>
           <div className={viewer === 'list' ? 'graph-board list-board' : 'graph-board'}>
             {viewer === 'network' ? <Canvas data={graph} dataset={dataset} selected={active?.id ?? ''} choose={select} />
               : <div className="node-list table-scroll" tabIndex={0} role="region" aria-label="Graph records">
@@ -251,8 +356,6 @@ export default function GraphExplorer({ registry }: { registry: Registry }) {
               </div>}
           </div>
           <div className="graph-footer">
-            {mode === 'actor_claim' ? <div className="line-legend"><span><i /> Support</span><span><i className="opposition" /> Opposition</span></div>
-              : <span>{mode.startsWith('actor_') ? 'Stance-derived edges across claims' : 'Shapes and labels identify entity types'}</span>}
             <label className="quick-inspect"><span>Inspect</span><select aria-label="Inspect" value={active?.id ?? ''} onChange={e => select(e.target.value)}>
               <option value="">Choose a node</option>{graph.nodes.map(n => <option key={n.id} value={n.id}>{n.label}</option>)}</select></label>
           </div>

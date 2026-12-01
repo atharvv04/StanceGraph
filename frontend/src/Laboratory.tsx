@@ -39,6 +39,7 @@ export default function Laboratory() {
   const [status, setStatus] = useState('pending');
   const [message, setMessage] = useState('');
   const [traceFilter, setTraceFilter] = useState('');
+  const [traceOffset, setTraceOffset] = useState(0);
   const summary = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -46,6 +47,7 @@ export default function Laboratory() {
     executeLab(next, controller.signal).then(({ payload }) => {
       if (!payload) throw new Error('No laboratory result was returned.');
       setRun(payload);
+      setTraceOffset(0);
       setStatus('ready');
     }).catch(error => { if (!controller.signal.aborted) { setMessage(error.message); setStatus('error'); } });
     return () => controller.abort();
@@ -65,6 +67,9 @@ export default function Laboratory() {
   const values = run && Object.fromEntries(Object.entries(run.methods).map(([k, v]) => [k, v.metrics.p_ge_1]));
   const stageCounts = new Map<string, number>();
   for (const item of run?.trace ?? []) stageCounts.set(item.stage, (stageCounts.get(item.stage) ?? 0) + 1);
+  const traceRows = run?.trace.filter(stage => !traceFilter || stage.stage === traceFilter) ?? [];
+  const tracePageSize = 12;
+  const tracePage = traceRows.slice(traceOffset, traceOffset + tracePageSize);
   const heading = run && Object.values(presets).find(p => Object.entries({ ...defaults, ...p.patch })
     .every(([k, v]) => run.parameters[k as keyof Settings] === v))?.label;
   return <div className="analysis-page laboratory-page">
@@ -117,15 +122,27 @@ export default function Laboratory() {
           {values.equal_actor && <details className="analysis-surface experiment-detail"><summary>Equal-actor decomposition</summary><Decomposition value={values.equal_actor} /></details>}
           <details className="analysis-surface experiment-detail"><summary>Observation trace · {run.trace.length} recorded operations</summary>
             {run.trace.length ? <>
-              <div className="trace-control"><Select label="Operation" value={traceFilter} onChange={setTraceFilter}
+              <div className="trace-summary" aria-label="Recorded operations by type">
+                {[...stageCounts].map(([stage, count]) => <button className="trace-summary-row" type="button" key={stage}
+                  aria-pressed={traceFilter === stage} onClick={() => { setTraceFilter(traceFilter === stage ? '' : stage); setTraceOffset(0); }}>
+                  <span>{words(stage)}</span><span className="trace-track" aria-hidden="true"><i style={{ width: count / run.trace.length * 100 + '%' }} /></span>
+                  <strong className="num">{count}</strong></button>)}
+              </div>
+              <div className="trace-control"><Select label="Operation" value={traceFilter} onChange={value => { setTraceFilter(value); setTraceOffset(0); }}
                 options={[{ value: '', label: 'All operations' }, ...[...stageCounts].map(([value, n]) => ({ value, label: words(value) + ' (' + n + ')' }))]} /></div>
               <div className="table-scroll" tabIndex={0} role="region" aria-label="Synthetic observation trace">
                 <table><caption>Operations executed by Python. One observation can appear at multiple stages.</caption>
                   <thead><tr><th scope="col">Observation ID</th><th scope="col">Operation</th><th scope="col">Before</th><th scope="col">After</th></tr></thead>
-                  <tbody>{run.trace.filter(stage => !traceFilter || stage.stage === traceFilter).map(stage => <tr key={stage.stage + stage.id}>
+                  <tbody>{tracePage.map(stage => <tr key={stage.stage + stage.id}>
                     <th scope="row" className="num">{stage.id}</th><td>{words(stage.stage)}</td><td>{stage.before?.join(' · ') ?? '—'}</td><td>{stage.after?.join(' · ') ?? '—'}</td></tr>)}</tbody>
                 </table>
-              </div></> : <p className="panel-caption">This run made no observation-level perturbations.</p>}
+              </div>
+              <div className="pagination" aria-label="Trace records"><span aria-live="polite">
+                {traceOffset + 1}–{traceOffset + tracePage.length} of {traceRows.length} operations</span>
+                <button type="button" className="button secondary" disabled={!traceOffset} onClick={() => setTraceOffset(traceOffset - tracePageSize)}>Previous records</button>
+                <button type="button" className="button secondary" disabled={traceOffset + tracePageSize >= traceRows.length}
+                  onClick={() => setTraceOffset(traceOffset + tracePageSize)}>Next records</button></div>
+            </> : <p className="panel-caption">This run made no observation-level perturbations.</p>}
           </details>
         </>}
       </div>

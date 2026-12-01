@@ -450,3 +450,27 @@ details > summary { cursor: pointer; color: var(--mineral); font-weight: 600; }
   .lab-assessment { border-left: 1px solid var(--alloy); }
 }
 
+.graph-legend { display:flex; flex-wrap:wrap; align-items:center; gap:6px 14px; padding:8px 12px; border-bottom:1px solid var(--alloy); background:var(--white); color:var(--secondary); font-size:13px; }
+.graph-legend span { display:inline-flex; gap:5px; align-items:center; }
+.entity-key { display:inline-block; width:8px; height:8px; flex:none; }
+.matrix-scroll { max-height:620px; }
+.signed-matrix { min-width:100%; border-collapse:separate; border-spacing:0; text-align:left; }
+.signed-matrix caption { text-align:left; padding:10px 12px; }
+.signed-matrix th:first-child { position:sticky; left:0; z-index:1; min-width:105px; background:var(--white); }
+.signed-matrix thead th { position:sticky; top:0; z-index:2; background:var(--chalk); }
+.signed-matrix thead th:first-child { z-index:3; background:var(--chalk); }
+.signed-matrix td, .signed-matrix th { text-align:left; font-size:13px; padding:4px 7px; }
+.signed-matrix td { text-align:center; }
+.matrix-missing { color:var(--secondary); }
+.matrix-cell { display:inline-flex; gap:4px; align-items:center; padding:4px 6px; border:1px solid transparent; border-radius:4px; min-height:32px; font-family:'IBM Plex Mono', monospace; }
+.matrix-cell:hover,.matrix-cell[aria-pressed='true'] { border-color:var(--mineral); background:var(--chalk); }
+.matrix-support { color:#2e5076; background:#e5edf5; padding:1px 3px; }
+.matrix-opposition { color:#754723; background:#f3e8d9; padding:1px 3px; }
+.matrix-unknown { color:var(--secondary); background:var(--chalk); padding:1px 3px; }
+.trace-summary { display:grid; gap:3px; width:min(100%,560px); padding:4px 12px 12px; }
+.trace-summary-row { display:grid; grid-template-columns:minmax(104px, 1fr) minmax(36px, 1fr) 3ch; gap:9px; align-items:center; text-align:left; padding:5px 8px; border:1px solid transparent; border-radius:4px; font-size:13px; }
+.trace-summary-row:hover,.trace-summary-row[aria-pressed='true'] { border-color:var(--alloy); background:var(--chalk); }
+.trace-track { height:6px; background:var(--alloy); }
+.trace-track i { display:block; height:100%; background:var(--mineral); }
+.stance-page tr[aria-current='date'] { background:var(--chalk); }
+@media (max-width:680px) { .matrix-cell { min-height:44px; } .trace-summary-row { min-height:40px; } }

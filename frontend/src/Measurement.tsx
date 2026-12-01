@@ -1,9 +1,8 @@
-import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { claims, datasetApi, studioPath, useResource, words, type Envelope, type Registry } from './api';
 import { methods, pp, signed, type Components, type Metrics } from './data';
 import { assessLabel, Decomposition } from './LabResults';
-import { DatasetSelect, Metadata, PageHead, RequestState, useDataset } from './StudioViews';
+import { CoverageAlternative, DatasetSelect, Metadata, PageHead, RequestState, useDataset } from './StudioViews';
 import { Empty, Segments, Select, Source } from './ui';
 
 export type EvaluationSummary = {
@@ -42,9 +41,10 @@ export function Interval({ bound, estimate, margin }: { bound: [number, number];
 export default function Measurement({ registry }: { registry: Registry }) {
   const { dataset, params, set, change } = useDataset(registry);
   const pane = params.get('pane') === 'composition' ? 'composition' : 'methods';
-  const [metric, setMetric] = useState<'change_mae' | 'level_mae'>('change_mae');
-  const [assumption, setAssumption] = useState('0.25');
-  const [target, setTarget] = useState('fixed_clean_roster');
+  const metric = params.get('metric') === 'level_mae' ? 'level_mae' : 'change_mae';
+  const assumption = ['0', '0.25', '0.5'].includes(params.get('missing') ?? '') ? params.get('missing')! : '0.25';
+  const targets = ['fixed_clean_roster', 'statement', 'equal_observed_actor', 'continuing'];
+  const target = targets.find(value => value === params.get('estimand')) ?? targets[0];
   const evaluation = params.get('evaluation') ?? (dataset.id === 'eder-iraq-commons' ? 'eder_tfidf_actual' : 'angst_actual');
   const identifier = evaluations.find(v => v.value === evaluation)?.value ?? 'angst_actual';
   const result = useResource<Envelope<MeasurementStudy>>(pane === 'methods' ?
@@ -71,7 +71,7 @@ export default function Measurement({ registry }: { registry: Registry }) {
     <div className="analysis-toolbar measurement-toolbar">
       {pane === 'methods' ? <>
         <Select label="Evaluation" value={identifier} options={evaluations} onChange={value => set({ evaluation: value })} />
-        <Select label="Reference estimand" value={target} onChange={setTarget} options={['fixed_clean_roster', 'statement', 'equal_observed_actor', 'continuing']
+        <Select label="Reference estimand" value={target} onChange={estimand => set({ estimand })} options={targets
           .map(value => ({ value, label: words(value) }))} />
       </> : <>
         <DatasetSelect registry={registry} dataset={dataset} change={id => set({ dataset: id, pane: 'composition' }, true)} />
@@ -88,7 +88,7 @@ export default function Measurement({ registry }: { registry: Registry }) {
       : !summary || !setMetrics ? <Empty title="No eligible evaluation"><p>Choose a different reference estimand.</p></Empty> : <>
         <div className="measure-grid">
           <section className="analysis-surface"><div className="panel-title"><div><h2>Reconstruction error</h2><p>Mean absolute error · percentage points</p></div>
-            <Segments label="Error metric" value={metric} onChange={setMetric} options={[{ value: 'change_mae', label: 'Change' }, { value: 'level_mae', label: 'Level' }]} /></div>
+            <Segments label="Error metric" value={metric} onChange={metric => set({ metric })} options={[{ value: 'change_mae', label: 'Change' }, { value: 'level_mae', label: 'Level' }]} /></div>
             {histogram.length > 0 ? <div className="measure-bars">{histogram.map((key, i) => <div className={'measure-bar mbar-' + i} key={key}>
               <div><span>{labelMap(key)}</span><strong>{pp(setMetrics[key][metric])} <small>pp</small></strong></div>
               <div className="measure-track" aria-hidden="true"><i style={{ width: ((setMetrics[key][metric] ?? 0) / max * 100) + '%' }} /></div>
@@ -113,7 +113,10 @@ export default function Measurement({ registry }: { registry: Registry }) {
             <td className="num">{pp(r.level_mae)}</td><td className="num">{pp(r.change_mae)}</td><td className="num">{r.change_n}</td></tr>)}</tbody></table>
         </div></>)}
     {pane === 'composition' && (sensitivity.pending || sensitivity.error ? <RequestState state={sensitivity} title="Loading composition evidence" />
-      : !comparison || !comp || !bound ? <Empty title="Insufficient comparable evidence"><p>{sensitivity.value?.reason ?? 'This selection does not supply a comparable observed decomposition.'}</p></Empty>
+      : !comparison || !comp || !bound ? <Empty title="Insufficient comparable evidence">
+        {comparison && <p>{comparison.observations.join(' and ')} observations in the selected windows. {comparison.comparable_actors} continuing actors.</p>}
+        <CoverageAlternative dataset={dataset} reason={sensitivity.value?.reason ?? 'This selection has no comparable decomposition under the selected assumption.'} />
+        <p><Link className="read-link" to={studioPath('measurement', { dataset: 'angst-zurich-transport', evaluation: 'angst_actual' })}>Compare the evaluated Zurich methods</Link></p></Empty>
         : <div className="measure-grid">
           <section className="analysis-surface"><div className="panel-title"><div><h2>{dataset.claims[comparison.claim] ?? comparison.claim}</h2>
             <p>{comparison.months.join(' to ')} · {comparison.observations.join(' and ')} observations · {comparison.comparable_actors} continuing actors</p></div></div>
@@ -121,7 +124,7 @@ export default function Measurement({ registry }: { registry: Registry }) {
             <p className="panel-caption">Equal-actor directional contrast counts ratings at least +1. The decomposition describes the observed speakers.</p>
           </section>
           <aside className="measure-context"><h2>Missing-evidence sensitivity</h2>
-            <Select label="Assumed unobserved share" value={assumption} onChange={setAssumption} options={Object.keys(comparison.conditional_change_bounds)
+            <Select label="Assumed unobserved share" value={assumption} onChange={missing => set({ missing })} options={Object.keys(comparison.conditional_change_bounds)
               .map(value => ({ value, label: pp(Number(value), 0) + '% per period' }))} />
             <Interval bound={bound} estimate={comp.observed_change} margin={margin} />
             <p>These conditional bounds use an assumed missing share. They express sensitivity to the missing evidence.</p>

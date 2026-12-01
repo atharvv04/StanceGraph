@@ -39,9 +39,13 @@ function Studio() {
   const [menu, setMenu] = useState(false);
   const current = nav.find(item => pathname === '/studio/' + item.id) ?? nav[0];
   function link(id: string) {
-    const dataset = params.get('dataset') ?? (current.id === 'graph' ? 'eder-iraq-commons' : undefined);
+    const graphDefault = registry.value?.datasets.find(d => d.id === 'eder-iraq-commons' && d.graphs.length)?.id ??
+      registry.value?.datasets.find(d => d.graphs.length)?.id;
+    const dataset = params.get('dataset') ?? (current.id === 'graph' ? graphDefault : undefined);
     const claim = params.get('claim') ?? undefined;
-    return studioPath(id, { dataset, ...(['graph', 'stance', 'evidence'].includes(id) ? { claim } : {}) });
+    const graphWindow = params.get('window') ?? undefined;
+    const window = graphWindow !== 'all' && params.get('mode') !== 'operational' ? graphWindow : undefined;
+    return studioPath(id, { dataset, ...(['graph', 'stance', 'evidence'].includes(id) ? { claim, window } : {}) });
   }
   return <div className="studio">
     <a className="skip" href="#studio-main">Skip to analysis</a>
